@@ -806,3 +806,16 @@ html, body {
 .neighbors small, .neighbors strong { display:block; padding:6px 0; }
 .neighbors strong { color:var(--cyan); }
 .neighbors p { border-left:2px solid var(--border); padding-left:8px; }
+#city-panel {flex-shrink:0; background:var(--bg2); border:1px solid var(--border); font-size:14px; line-height:1.45;}
+#city-panel summary {cursor:pointer; color:var(--cyan); padding:8px 12px;}
+#city-body {max-height:36vh; overflow:auto; padding:0 12px 12px;}
+#city-body p, #city-body h4 {margin:5px 0;}
+#city-body small {display:block; opacity:.85; margin:4px 0;}
+#city-body strong {display:block; color:var(--cyan);}
+#city-body button {white-space:normal; text-align:left; margin:3px; height:auto; line-height:1.4;}
+#city-body .skill-match, .city-neighbor {border-left:3px solid var(--cyan); padding-left:8px;}
+.street-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));}
+.life-search {padding:9px 12px; width:100%; background:var(--bg2); border:1px solid var(--border); color:inherit; margin-bottom:8px;}
+.option-list [hidden] {display:none!important;}
+.npc-card[hidden]{display:none!important;}
+#city-body .street-grid button:disabled { opacity:.7; }

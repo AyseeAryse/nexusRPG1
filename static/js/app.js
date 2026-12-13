@@ -374,6 +374,33 @@ function goCreationStep(step) {
     if (step === 3 && creationData) renderFormativeYears();
     if (step === 4 && creationData) renderSpecializations();
     if (step === 5 && creationData) renderPointAllocation();
+    if (creationData && [2,3,4].includes(step)) {
+        const list = target.querySelector('.option-list');
+        let search = target.querySelector('.life-search');
+        if (!search) {
+            search = document.createElement('input');
+            search.type = 'search';
+            search.className = 'life-search';
+            search.setAttribute('aria-label', 'Поиск по биографии и навыкам');
+            list.before(search);
+        }
+        search.value = '';
+        const cards = [...list.querySelectorAll('.option-card')];
+        search.placeholder = 'Поиск по названию и навыкам · вариантов ' + cards.length;
+        search.oninput = () => {
+            const q = search.value.toLowerCase().trim();
+            let header;
+            for (const el of list.children) {
+                if (el.classList.contains('option-group-header')) {
+                    header = el;
+                    header.hidden = true;
+                } else {
+                    el.hidden = !el.textContent.toLowerCase().includes(q) && !header?.textContent.toLowerCase().includes(q);
+                    if (!el.hidden && header) header.hidden = false;
+                }
+            }
+        };
+    }
 }
 
 // ---- Presets ----
@@ -473,6 +500,10 @@ function renderOrigins() {
                 ${modsHtml}
             `;
             item.onclick = () => {
+                if (customChar.origin !== o.id) {
+                    customChar.formative = null;
+                    document.getElementById('btn-fy-next').disabled = true;
+                }
                 customChar.origin = o.id;
                 list.querySelectorAll('.option-card').forEach(c => c.classList.remove('selected'));
                 item.classList.add('selected');
@@ -1155,6 +1186,7 @@ function updateGameUI(state) {
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
+    renderCity(state.citylife);
 }
 
 function renderShipmentPanel(episode) {
@@ -1413,6 +1445,7 @@ function renderCharacterPanel(container) {
 
     // Character info block
     html += '<div class="char-info-block">';
+    if (c.formative_years_name) html += `<div class="char-info-row"><span class="char-info-label">Годы становления</span><span class="char-info-val">${c.formative_years_name}</span></div>`;
     if (c.origin_name) html += `<div class="char-info-row"><span class="char-info-label">Происхождение</span><span class="char-info-val">${c.origin_name}</span></div>`;
     if (c.specialization_name || c.class) html += `<div class="char-info-row"><span class="char-info-label">Специализация</span><span class="char-info-val">${c.specialization_name || c.class}</span></div>`;
     if (c.age) html += `<div class="char-info-row"><span class="char-info-label">Возраст</span><span class="char-info-val">${c.age}</span></div>`;
@@ -1882,6 +1915,12 @@ async function moveToPlanet(planet) {
 
 function visitPlace(place) {
     closeSidePanel();
+    const room = gameState.citylife?.rooms.find(r => r.address === place);
+    if (room) {
+        document.getElementById('city-panel').open = true;
+        if (!room.current) return sendAction(room.label);
+        return;
+    }
     const label = 'Район · Войти · ' + place;
     const local = gameState.corridor?.neighborhood;
     if (local?.actions.some(a => a.label === label)) return sendAction(label);
@@ -1905,11 +1944,21 @@ async function renderNPCPanel(container) {
                 <div class="npc-name">${dispEmoji} ${npc.name}</div>
                 <div class="npc-info">${npc.role} | ${npc.faction}</div>
                 <div class="npc-appearance">${(npc.appearance || []).join('; ')}</div>
+                ${npc.resident ? `<div class="npc-info">${npc.workplace} · ${npc.personality} · доверие ${npc.trust}/5</div>` : ''}
                 <div class="npc-speech">Речь: ${npc.speech_style} | Встреч: ${npc.met_count}</div>
                 ${npc.notes?.length ? `<div class="npc-notes">${npc.notes.slice(-2).join('; ')}</div>` : ''}
             </div>`;
         });
         container.innerHTML = html;
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.placeholder = 'Имя, район, профессия, характер';
+        search.setAttribute('aria-label', 'Поиск знакомых');
+        search.className = 'life-search';
+        search.oninput = () => container.querySelectorAll('.npc-card').forEach(card => {
+            card.hidden = !card.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+        });
+        container.prepend(search);
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 
@@ -2794,3 +2843,50 @@ function renderSeason(body, s, put) {
     for (const text of [s.council, s.housing, s.residence]) put(ledger,'p',text);
     for (const line of [...s.history].reverse()) put(ledger,'p',line);
 }
+
+function renderCity(city) {
+    const panel = document.getElementById('city-panel');
+    const body = document.getElementById('city-body');
+    body.replaceChildren();
+    panel.classList.toggle('hidden', !city || !(city.rooms.length || city.task));
+    if (!city) return;
+    const active = city.rooms.find(room => room.current);
+    setText('city-title', 'Улицы и жители · ' + (city.zone || '') + ' · ' + city.shift + (city.task ? ' · есть дело' : ''));
+    function add(tag, text, parent = body) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        parent.appendChild(node);
+        return node;
+    }
+    function button(item, label, parent = body) {
+        const node = add('button', label + ' · ' + item.minutes + ' мин', parent);
+        node.className = 'btn btn-sm';
+        node.onclick = () => sendAction(item.label);
+        return node;
+    }
+    if (city.task) add('strong', city.task);
+    city.referrals.forEach(line => add('strong', line));
+    if (active) add('h4', active.address);
+    add('p', city.look);
+    city.people.forEach(line => add('p', line).className = 'city-neighbor');
+    if (active && !city.people.length) add('small', 'Здесь никого нет. Проверь соседнюю комнату или вернись к 08:00.');
+    city.actions.forEach(a => button(a, a.label.replace('Город · ', '')));
+    if (city.notice) add('small', city.notice);
+    if (city.profile) add('p', 'Твоя биография · ' + city.profile);
+    const grid = add('div', '');
+    grid.className = 'street-grid';
+    city.rooms.forEach(r => {
+        const node = button(r, r.address, grid);
+        node.disabled = r.current;
+        add('small', r.skill + ' · ' + r.rank + (r.match.length ? ' · ' + r.match.join(' / ') : ''), node);
+        if (r.match.length) node.classList.add('skill-match');
+    });
+    body.scrollTop = 0;
+}
+
+document.getElementById('city-panel').addEventListener('toggle', event => {
+    if (event.target.open) document.getElementById('district-panel').open = false;
+});
+document.getElementById('district-panel').addEventListener('toggle', event => {
+    if (event.target.open) document.getElementById('city-panel').open = false;
+});

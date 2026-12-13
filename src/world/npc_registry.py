@@ -1,6 +1,6 @@
 """
 NPC Registry — generates, stores, and retrieves named NPCs.
-Uses NPC_ARCHETYPES (200 types) + NPC_NAME_GENERATOR (60 names) + appearance tables.
+Fallback generator and reusable appearance, voice and encounter memory for city residents.
 Every NPC created during play is saved and can be recalled.
 """
 import random
@@ -211,10 +211,16 @@ class NPCRegistry:
         self.npcs: Dict[str, Dict] = {}  # name -> NPC data
         self._used_names: set = set()
 
+    def register(self, npc):
+        """Reserve a name when a resident becomes known."""
+        self.npcs[npc["name"]] = npc
+        self._used_names.add(npc["name"])
+
     def generate_npc(self, planet: str = "Земля", role: str = None,
                      faction: str = None, importance: str = "minor",
-                     name: str = None, location: str = "") -> Dict:
+                     name: str = None, location: str = "", *, rng=None, template=None) -> Dict:
         """Generate a new NPC with full details."""
+        rng = rng or random
         # Pick name from planet pool (or use provided name)
         if name and name not in self.npcs:
             self._used_names.add(name)
@@ -222,31 +228,39 @@ class NPCRegistry:
             name_pool = NAME_TABLES.get(planet, NAME_TABLES["Земля"])
             available = [n for n in name_pool if n not in self._used_names]
             if not available:
-                first = random.choice(name_pool).split()[0]
-                suffix = random.choice(["Младший", "II", str(random.randint(1, 99))])
+                first = rng.choice(name_pool).split()[0]
+                suffix = rng.choice(["Младший", "II", str(rng.randint(1, 99))])
                 available = [f"{first} {suffix}"]
-            name = random.choice(available)
+            name = rng.choice(available)
+            if name in self.npcs or name in self._used_names:
+                stem = name
+                suffix = 2
+                while name in self.npcs or name in self._used_names:
+                    name = f"{stem} {suffix}"
+                    suffix += 1
             self._used_names.add(name)
 
         # Pick archetype
-        if role:
+        if template:
+            archetype = template
+        elif role:
             archetype = next((a for a in ARCHETYPE_ROLES if role.lower() in a["role"].lower()), None)
         else:
-            archetype = random.choice(ARCHETYPE_ROLES)
+            archetype = rng.choice(ARCHETYPE_ROLES)
 
         if not archetype:
-            archetype = random.choice(ARCHETYPE_ROLES)
+            archetype = rng.choice(ARCHETYPE_ROLES)
 
         # Pick appearance (2 traits)
-        appearance = random.sample(APPEARANCES, min(2, len(APPEARANCES)))
+        appearance = rng.sample(APPEARANCES, min(2, len(APPEARANCES)))
 
         # Pick speech style based on role/planet
-        speech_key = self._pick_speech_style(archetype["role"], planet)
+        speech_key = self._pick_speech_style(archetype["role"], planet, rng)
         speech = SPEECH_STYLES.get(speech_key, SPEECH_STYLES["уличный"])
 
         # Pick faction
         if not faction:
-            faction = random.choice(FACTION_POOL)
+            faction = rng.choice(FACTION_POOL)
 
         npc = {
             "name": name,
@@ -259,15 +273,15 @@ class NPCRegistry:
             "speech_info": speech,
             "faction": faction,
             "importance": importance,  # minor / notable / major
-            "disposition": random.choice(["нейтральный", "дружелюбный", "настороженный", "враждебный"]),
+            "disposition": rng.choice(["нейтральный", "дружелюбный", "настороженный", "враждебный"]),
             "met_count": 0,
             "notes": [],
         }
 
-        self.npcs[name] = npc
+        self.register(npc)
         return npc
 
-    def _pick_speech_style(self, role: str, planet: str) -> str:
+    def _pick_speech_style(self, role: str, planet: str, rng=random) -> str:
         """Pick speech style based on role and planet."""
         role_upper = role.upper()
         for keyword, style in ORIGIN_SPEECH_MAP.items():
@@ -276,11 +290,11 @@ class NPCRegistry:
 
         # Planet-based defaults
         planet_defaults = {
-            "Земля": random.choice(["корпоративный", "уличный", "аристократический"]),
-            "Марс": random.choice(["военный", "учёный", "наёмник"]),
+            "Земля": rng.choice(["корпоративный", "уличный", "аристократический"]),
+            "Марс": rng.choice(["военный", "учёный", "наёмник"]),
             "Пояс астероидов": "белтерский",
             "Ганимед": "учёный",
-            "Луна": random.choice(["корпоративный", "учёный"]),
+            "Луна": rng.choice(["корпоративный", "учёный"]),
         }
         return planet_defaults.get(planet, "уличный")
 

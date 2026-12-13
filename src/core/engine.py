@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -149,6 +149,7 @@ class GameState:
         self.npc_registry: NPCRegistry = NPCRegistry()
         self.critical_shipment: Optional[Dict] = None
         self.corridor: Optional[Dict] = None
+        self.citylife = {}
 
     def to_dict(self) -> Dict:
         return {
@@ -171,6 +172,7 @@ class GameState:
             "npc_registry": self.npc_registry.to_dict(),
             "critical_shipment": self.critical_shipment,
             "corridor": self.corridor,
+            "citylife": self.citylife,
             # Subsystem state — persisted since v5.0
             "_subsystems": {},  # placeholder, filled by GameEngine.save_game()
         }
@@ -181,7 +183,7 @@ class GameState:
         for k in ['id','created_at','character','current_location','game_time',
                    'active_quests','completed_quests','inventory','relationships',
                    'faction_reputation','in_combat','combat_state',
-                   'conversation_history','session_events','phase','critical_shipment','corridor']:
+                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife']:
             if k in data:
                 setattr(s, k, data[k])
         # Older saves had planet/city/district only. Keep their city, district
@@ -200,7 +202,7 @@ class AIResponseError(Exception):
 
 class GameEngine:
     # Runtime campaign fields are checkpointed together, including subsystem state and cooldowns.
-    _TURN_READ_ONLY_FIELDS = {"kb", "ai", "dice", "galaxy_map", "_creation_data"}
+    _TURN_READ_ONLY_FIELDS = {"kb", "ai", "dice", "galaxy_map", "streets", "_creation_data"}
 
     def __init__(self, data_dir=None, saves_dir=None, db_dir=None):
         self.data_dir = data_dir or config.GAME_DATA_DIR
@@ -217,7 +219,7 @@ class GameEngine:
 
     def _reset_campaign(self):
         self.state = GameState()
-        self.galaxy_map = GalaxyMap()
+        self._install_streets()
         # Procedural systems
         self.quest_generator = ProceduralQuestGenerator()
         self.world_ticker = WorldTicker()
@@ -286,6 +288,9 @@ class GameEngine:
                             "skills": 10, "skill_min": 0, "skill_max": 5},
         }
 
+        additions = self.kb.get_file(citylife.FILE) or {}
+        for key in ("origins", "formative_years", "specializations"):
+            data[key] = list(data[key]) + additions.get(key, [])
         self._creation_data = data
         return data
 
@@ -322,9 +327,21 @@ class GameEngine:
             "roleplay_notes": preset.get("roleplay_notes", []),
             "story_hooks": preset.get("story_hooks", []),
         }
+        self.state.character["formative_years"] = preset.get("lifepath", {}).get("formative", "")
+        self._profile_labels()
         self.state.faction_reputation = dict(resources.get("reputation", {}))
         self._set_starting_location(preset.get("lifepath", {}).get("origin", ""))
         return self.state.character
+
+    def _profile_labels(self):
+        char = self.state.character
+        if char.get("preset_id") and char["preset_id"] != "custom":
+            preset = next((p for p in self.get_presets() if p["id"] == char["preset_id"]), {})
+            char.setdefault("formative_years", preset.get("lifepath", {}).get("formative", ""))
+            for key, row in zip(("origin", "formative_years", "specialization"),
+                                citylife.profile(char, self.get_creation_data())):
+                if row and not char.get(key + "_name"):
+                    char[key + "_name"] = row["name"]
 
     def create_custom_character(self, data: Dict) -> Dict:
         """Create character from full custom creation data."""
@@ -428,12 +445,14 @@ class GameEngine:
         o = origin.upper()
         if "EARTH" in o or "UNIQUE" in o:
             self.state.current_location = {"planet": "Земля", "city": "Нью-Токио", "district": "Индустриальный коридор", "place": ""}
+        elif "LUNA" in o:
+            self.state.current_location = {"planet": "Луна", "city": "Южнополярная колония", "district": "Старая дуга", "place": ""}
         elif "MARS" in o:
             self.state.current_location = {"planet": "Марс", "city": "Новый Бостон", "district": "Окружное кольцо", "place": ""}
         elif any(x in o for x in ["BELT","CERES","ASTEROID","VESTA","SALVAG","NOMAD","TRADER"]):
             self.state.current_location = {"planet": "Пояс астероидов", "city": "Станция Церера-Прайм", "district": "Шахтёрский квартал", "place": ""}
         elif any(x in o for x in ["GANYMEDE","EUROPA","TITAN","JUPITER","OUTER"]):
-            self.state.current_location = {"planet": "Ганимед", "city": "Станция Юпитер-Прайм", "district": "Торговые палубы", "place": ""}
+            self.state.current_location = {"planet": "Ганимед", "city": "Технохаб", "district": "Торговый квартал", "place": ""}
         else:
             self.state.current_location = {"planet": "Земля", "city": "Нью-Токио", "district": "Индустриальный коридор", "place": ""}
         self.state.current_location = normalize_location(self.state.current_location)
@@ -508,6 +527,18 @@ class GameEngine:
         """Single source of truth for pre-AI action rules (normal and streamed)."""
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
+
+        if action.strip().startswith(citylife.PREFIX):
+            result = None
+            if self.state.phase == "playing" and not self.combat_engine.in_combat:
+                result = citylife.act(self.state, self.streets, self.get_creation_data(),
+                                      self._campaign_minute(), action.strip())
+            if not result:
+                return {"immediate": {"error": "Адрес, смена или договорённость изменились.", "game_state": self._get_client_state()}}
+            if self.state.corridor:
+                self.state.corridor["revision"] += 1
+            self.state.conversation_history.append({"role": "user", "content": action.strip()})
+            return {"immediate": self._finish_timed_action(action.strip(), *result)}
 
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
@@ -921,6 +952,13 @@ class GameEngine:
             parts.append("Сведения ограничены этими источниками. Слухи передавай как слухи. "
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
+        street = self._city_view()
+        if street and street["rooms"]:
+            parts.extend(filter(None, [street["look"], street["task"]]))
+            if any(room["current"] for room in street["rooms"]):
+                parts.append("Помещение — " + loc["place"] + ". Присутствуют только люди текущей смены.")
+                parts.extend(street["people"])
+                parts.append("Договорённости, выплаты и доверие изменяет движок через кнопки города.")
         # Galaxy map context (short)
         gm_ctx = self.galaxy_map.get_prompt_context(loc)
         if gm_ctx:
@@ -991,7 +1029,7 @@ class GameEngine:
         nearby_npcs = [n for n in UNIQUE_NPCS
                        if current_planet in n.get("location", "") or current_city in n.get("location", "")
                        or "Любой" in n.get("location", "") or "Меняет" in n.get("location", "")]
-        if nearby_npcs and not self.state.corridor:
+        if nearby_npcs and not self.state.corridor and not (street and street["people"]):
             hour = self.state.game_time.get("hour", 12)
             time_period = "day" if 6 <= hour < 22 else "night"
             parts.append(f"## NPC РЯДОМ ({hour:02d}:00):")
@@ -1513,6 +1551,7 @@ class GameEngine:
             t.update(day=day + 1, month=month + 1, year=t["year"] + years)
 
         self._settle_background_shipment()
+        citylife.expire(self.state, self._campaign_minute())
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
@@ -1530,6 +1569,7 @@ class GameEngine:
                 "name": char.get("name", ""),
                 "class": char.get("preset_name", ""),
                 "origin_name": char.get("origin_name", ""),
+                "formative_years_name": char.get("formative_years_name", ""),
                 "specialization_name": char.get("specialization_name", char.get("preset_name", "")),
                 "age": char.get("age", 0),
                 "level": char.get("level", 1),
@@ -1565,6 +1605,7 @@ class GameEngine:
             "active_hack": bool(self.hacking.active_hack and self.hacking.active_hack.get("status") == "active"),
             "critical_shipment": self._critical_shipment_view(),
             "corridor": self._corridor_view(),
+            "citylife": self._city_view(),
         }
 
     # ========== START GAME ==========
@@ -1634,9 +1675,19 @@ class GameEngine:
             return {"narrative": narrative, "warning": result["error"], "game_state": self._get_client_state()}
         return result
 
+    def _city_view(self):
+        if self.state.phase != "playing" or self.critical_shipment_active():
+            return None
+        return citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+
+    def _install_streets(self, outposts=None):
+        self.galaxy_map = GalaxyMap(outposts)
+        self.streets = citylife.build(self.galaxy_map, self.kb.get_file(citylife.FILE),
+                                     self.kb.get_file("NPC_ARCHETYPES.json"))
+
     def _install_neighborhood(self, data):
         neighborhood.install(self.state.corridor)
-        self.galaxy_map = GalaxyMap(data["outposts"])
+        self._install_streets(data["outposts"])
 
     def _corridor_view(self):
         if not self.state.corridor:
@@ -1904,6 +1955,7 @@ class GameEngine:
         restored_state = GameState.from_dict(save_data["state"])
         self._reset_campaign()
         self.state = restored_state
+        self._profile_labels()
         if self.state.corridor:
             self._install_neighborhood(self.kb.get_file(corridor.FILE))
         self.consequences = ConsequenceTracker.from_dict(save_data.get("consequences", {}))

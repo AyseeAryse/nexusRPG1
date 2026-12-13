@@ -268,7 +268,7 @@ def neighborhood_section():
             morning, evening, dest = (
                 location(person[k]) for k in ("morning", "evening", "to")
             )
-            cards.append(f"""<div class="moment"><small>{person["role"]} · {person["group"]}</small>
+            cards.append(f"""<div class="case"><small>{person["role"]} · {person["group"]}</small>
             <h3>{person["name"]}</h3><p>{person["look"]}</p><small>08:00 · {morning}<br>16:00 · {evening}</small>
             <details><summary>{person["title"]}</summary><p>«{person["ask"]}»</p>
             <strong>{person["action"]}</strong><p>{dest}</p>
@@ -290,12 +290,61 @@ def neighborhood_section():
 
 
 neighborhood_section()
+
+
+def directory_section():
+    atlas = json.loads(
+        (ROOT / "game_data/active/world/citylife_2387.json").read_text(encoding="utf-8")
+    )
+    html = [
+        """<p>В игре открой «Улицы и жители» или карту. Утром и вечером в каждой комнате по два человека.
+    После полуночи в здании дежурит один сотрудник. Имена и характеры зависят от кампании.</p>
+    <div class="fact">40 районов · 80 улиц · 160 зданий · 320 помещений. В основе справочника 20 типов зданий. У каждого свой набор профессий и две задачи.</div>
+    <label>Найти место, профессию или занятие<br><input style="width:100%;padding:12px;font:inherit" id="findStreet" type="search" placeholder="Например, архивист или Порог"></label>
+    <p id="foundStreet" aria-live="polite"></p>"""
+    ]
+    for zone in atlas["zones"].values():
+        title = " › ".join(zone[k] for k in ("planet", "city", "district"))
+        html.append(
+            f'<details class="case" data-street><summary>{title}</summary><p>{zone["look"]}</p><div class="cards">'
+        )
+        for i, key in enumerate(zone["sites"]):
+            building = atlas["buildings"][key]
+            street = zone["streets"][i // 2]
+            html.append(
+                f'<div class="fact"><small>{street}</small><h3>{building["name"]}</h3><small>{" · ".join(building["roles"])}</small>'
+            )
+            for r in building["rooms"]:
+                html.append(f"<p><strong>{r['name']}</strong><br>{r['job']}</p>")
+            html.append("</div>")
+        html.append("</div></details>")
+    section(
+        "directory",
+        "Улицы и жители",
+        "Поиск по городу",
+        "Справочник по пяти регионам · плейтест",
+        "".join(html),
+    )
+
+
+directory_section()
 page = (
     page.replace("__NAV__", "".join(nav))
     + """
 <footer>NexusRPG · редакция 13.12.2026 · По WB-001–099 и материалам пробной кампании. Справочник для автора содержит спойлеры.</footer></main>
 <script>
 const many = s => [...document.querySelectorAll(s)];
+function filterStreets(){
+ const query = document.getElementById("findStreet").value.toLowerCase().trim();
+ let n=0;
+ many('[data-street]').forEach(el=>{
+    el.hidden = !el.textContent.toLowerCase().includes(query);
+    if(!el.hidden) n++;
+ });
+ document.getElementById("foundStreet").textContent="Районов найдено — "+n;
+}
+document.getElementById("findStreet").oninput=filterStreets;
+filterStreets();
 function room(k) {
  many('.room').forEach(x=>x.hidden=x.id!=='r-'+k);
  many('#chart g').forEach(x=>x.classList.toggle('active',x.dataset.room===k));

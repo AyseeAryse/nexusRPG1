@@ -794,6 +794,11 @@ def api_map_move():
     city = data.get("city")
     planet = data.get("planet")
     place = data.get("place", "")
+    if planet == "Церера":
+        planet = "Пояс астероидов"
+    if place and any(place == room["address"] for zone in getattr(engine, "streets", {}).values()
+                     for site in zone["sites"] for room in site["rooms"]):
+        return jsonify({"error": "Используй действие входа в помещение."}), 409
 
     loc = engine.state.current_location
     previous_loc = dict(loc)
@@ -889,7 +894,7 @@ def api_map_move():
 @app.route("/api/npcs")
 def api_npcs():
     """Get known NPCs from registry."""
-    npcs = engine.state.npc_registry.get_known_npcs(limit=20)
+    npcs = engine.state.npc_registry.get_known_npcs(limit=len(engine.state.npc_registry.npcs))
     return jsonify({
         "npcs": npcs,
         "total": len(engine.state.npc_registry.npcs),
