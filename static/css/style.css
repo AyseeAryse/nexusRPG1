@@ -802,3 +802,7 @@ html, body {
 .season strong { color:#efc990; }
 .season small { display:block; color:var(--text2); }
 .season progress { accent-color:#eab76a; margin-left:16px; width:22%; height:8px; }
+.neighbors { border-bottom:1px solid var(--border); padding-bottom:6px; }
+.neighbors small, .neighbors strong { display:block; padding:6px 0; }
+.neighbors strong { color:var(--cyan); }
+.neighbors p { border-left:2px solid var(--border); padding-left:8px; }

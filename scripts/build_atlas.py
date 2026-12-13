@@ -239,6 +239,57 @@ for i, c in enumerate(chapters, 1):
             out,
         )
         season_section()
+
+
+def neighborhood_section():
+    rooms = {**d["rooms"], **d["outposts"]}
+
+    def location(key):
+        room = rooms[key]
+        return " › ".join(
+            [
+                room.get("city", "Нью-Токио"),
+                room.get("district", "Индустриальный коридор"),
+                room["street"],
+                room["building"],
+                room["name"],
+            ]
+        )
+
+    cards = [
+        "<p>Утро начинается в 08:00, вечер в 16:00. При нехватке запасов один житель остаётся на дежурстве. "
+        "Смена Саэ зависит и от решения школы. Адреса и цифры служат для игры.</p>"
+    ]
+    for planet in ("Земля", "Луна", "Марс"):
+        cards.append(f'<h3>{planet}</h3><div class="cards">')
+        for person in d["people"].values():
+            if rooms[person["morning"]].get("planet", "Земля") != planet:
+                continue
+            morning, evening, dest = (
+                location(person[k]) for k in ("morning", "evening", "to")
+            )
+            cards.append(f"""<div class="moment"><small>{person["role"]} · {person["group"]}</small>
+            <h3>{person["name"]}</h3><p>{person["look"]}</p><small>08:00 · {morning}<br>16:00 · {evening}</small>
+            <details><summary>{person["title"]}</summary><p>«{person["ask"]}»</p>
+            <strong>{person["action"]}</strong><p>{dest}</p>
+            <p><b>Помочь.</b> {person["result"]}</p><p><b>Опоздать.</b> {person["missed"]}</p>
+            <p><b>Встретиться после помощи.</b> «{person["familiar"]}»</p></details></div>""")
+        cards.append("</div>")
+    cards.append("<h3>Двенадцать адресов за пределами Земли</h3>")
+    for key, room in d["outposts"].items():
+        cards.append(
+            f"<details><summary>{location(key)}</summary><p>{room['look']}</p></details>"
+        )
+    section(
+        "neighbors",
+        "Где их застать",
+        "Люди и адреса",
+        "Игровая проверка · 12 жителей · спойлеры",
+        "".join(cards),
+    )
+
+
+neighborhood_section()
 page = (
     page.replace("__NAV__", "".join(nav))
     + """

@@ -1882,6 +1882,10 @@ async function moveToPlanet(planet) {
 
 function visitPlace(place) {
     closeSidePanel();
+    const label = 'Район · Войти · ' + place;
+    const local = gameState.corridor?.neighborhood;
+    if (local?.actions.some(a => a.label === label)) return sendAction(label);
+    if (local && gameState.location.place === place) return;
     sendAction(`Иду в ${place}`);
 }
 
@@ -2689,7 +2693,8 @@ function renderDistrict(d) {
     const body = document.getElementById('district-body');
     body.replaceChildren();
     if (!d) return;
-    setText('district-heading', 'Индустриальный коридор · День ' + d.day + ' · ' + d.role);
+    const local = d.neighborhood;
+    setText('district-heading', (local?.place || 'Индустриальный коридор') + ' · День ' + d.day + ' · ' + d.role);
     const put = (parent, tag, text) => {
         const el = document.createElement(tag);
         el.textContent = text;
@@ -2704,6 +2709,22 @@ function renderDistrict(d) {
             button.onclick = () => sendAction(a.label);
         });
 
+    }
+    if (local && (local.place || local.task)) {
+        const box = put(body, 'details', '');
+        box.className = 'neighbors';
+        put(box, 'summary', 'Люди и снабжение · ' + local.people.length + ' на смене');
+        if (local.task) put(box, 'strong', local.task);
+        if (local.market) put(box, 'p', local.market);
+        if (local.notice) put(box, 'small', local.notice);
+        local.people.forEach(line => put(box, 'p', line));
+        local.actions.forEach(a => {
+            const b = put(box, 'button', a.label.slice('Район · '.length) + ' · ' + a.minutes + ' мин');
+            b.className = 'btn btn-sm';
+            b.onclick = () => sendAction(a.label);
+        });
+        box.open = Boolean(local.task || local.look || local.place && local.place !== 'Индустриальный коридор'
+            || local.actions.some(a => a.op === 'accept'));
     }
     if (d.season) renderSeason(body, d.season, put);
     if (!d.season || d.day <= 7) put(body, 'p', d.dispatch);

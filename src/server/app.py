@@ -797,6 +797,12 @@ def api_map_move():
 
     loc = engine.state.current_location
     previous_loc = dict(loc)
+    if engine.state.corridor:
+        if engine.combat_engine.in_combat or place:
+            return jsonify({"error": "Сейчас нельзя войти напрямую. Выбери действие района."}), 409
+        if planet and planet != loc.get("planet") and planet not in engine.galaxy_map.get_routes_from(loc.get("planet", "")):
+            return jsonify({"error": "Нет маршрута."}), 400
+        engine.state.corridor["revision"] += 1
 
     # If moving to another planet — check routes, advance time
     if planet and planet != loc.get("planet"):

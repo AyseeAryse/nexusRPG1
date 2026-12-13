@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season
+from src.systems import critical_shipment, corridor, season, neighborhood
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -209,7 +209,6 @@ class GameEngine:
         self.kb = KnowledgeBase(self.data_dir, self.db_dir)
         self.ai = AIConnector()
         self.dice = DiceRoller()
-        self.galaxy_map = GalaxyMap()
         self._reset_campaign()
         os.makedirs(self.saves_dir, exist_ok=True)
         # Cache creation data
@@ -218,6 +217,7 @@ class GameEngine:
 
     def _reset_campaign(self):
         self.state = GameState()
+        self.galaxy_map = GalaxyMap()
         # Procedural systems
         self.quest_generator = ProceduralQuestGenerator()
         self.world_ticker = WorldTicker()
@@ -517,6 +517,8 @@ class GameEngine:
                     self.state, data, self._campaign_minute(), text)
                 if not outcome and not self.combat_engine.in_combat:
                     outcome = season.act(self.state, data, self._campaign_minute(), text[len(corridor.PREFIX):])
+                if not outcome and not self.combat_engine.in_combat:
+                    outcome = neighborhood.act(self.state, data, self._campaign_minute(), text)
                 if not outcome:
                     return {"immediate": {"error": "Действие района сейчас недоступно.", "game_state": self._get_client_state()}}
                 self.state.conversation_history.append({"role": "user", "content": text})
@@ -908,6 +910,8 @@ class GameEngine:
             parts.extend([visible["role"], visible["tone"], visible["scope"], visible["look"], visible["dispatch"]])
             parts.extend(s["source"] + " · " + s["setup"] for s in visible["scenes"])
             parts.extend(visible["journal"][-2:])
+            local = visible["neighborhood"]
+            parts.extend(filter(None, [local["market"], local["notice"], local["task"], *local["people"]]))
             current = visible.get("season")
             if current:
                 parts.extend([current["summary"], current["prices"], current["finish"]])
@@ -987,7 +991,7 @@ class GameEngine:
         nearby_npcs = [n for n in UNIQUE_NPCS
                        if current_planet in n.get("location", "") or current_city in n.get("location", "")
                        or "Любой" in n.get("location", "") or "Меняет" in n.get("location", "")]
-        if nearby_npcs:
+        if nearby_npcs and not self.state.corridor:
             hour = self.state.game_time.get("hour", 12)
             time_period = "day" if 6 <= hour < 22 else "night"
             parts.append(f"## NPC РЯДОМ ({hour:02d}:00):")
@@ -1510,7 +1514,9 @@ class GameEngine:
 
         self._settle_background_shipment()
         if self.state.corridor:
-            corridor.tick(self.state, self.kb.get_file(corridor.FILE), self._campaign_minute(), season.close_day)
+            data = self.kb.get_file(corridor.FILE)
+            corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
+            neighborhood.advance(self.state, data)
 
     def _format_game_time(self) -> str:
         t = self.state.game_time
@@ -1581,6 +1587,7 @@ class GameEngine:
             self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
             self.state.phase = "playing"
             intro = corridor.start(self.state, data, role, now)
+            self._install_neighborhood(data)
             if seasonal != "corridor":
                 intro += "\n\n" + season.start(self.state, seasonal)
             self.state.conversation_history.append({"role": "assistant", "content": intro})
@@ -1627,12 +1634,20 @@ class GameEngine:
             return {"narrative": narrative, "warning": result["error"], "game_state": self._get_client_state()}
         return result
 
+    def _install_neighborhood(self, data):
+        neighborhood.install(self.state.corridor)
+        self.galaxy_map = GalaxyMap(data["outposts"])
+
     def _corridor_view(self):
         if not self.state.corridor:
             return None
         data = self.kb.get_file(corridor.FILE)
         now = self._campaign_minute()
         result = corridor.view(self.state, data, now)
+        local = result["neighborhood"] = neighborhood.view(self.state, data, now)
+        if local["place"] and not corridor.local(self.state):
+            result["look"] = local["look"] or "Выбери адрес в районе через карту или расписание."
+
         if self.state.corridor.get("season"):
             pos = corridor.position(self.state, data)
             paths = corridor.paths(self.state.corridor, data, pos) if pos else {}
@@ -1889,6 +1904,8 @@ class GameEngine:
         restored_state = GameState.from_dict(save_data["state"])
         self._reset_campaign()
         self.state = restored_state
+        if self.state.corridor:
+            self._install_neighborhood(self.kb.get_file(corridor.FILE))
         self.consequences = ConsequenceTracker.from_dict(save_data.get("consequences", {}))
         self.world_ticker = WorldTicker.from_dict(save_data.get("world_ticker", {}))
         self.quest_generator = ProceduralQuestGenerator.from_dict(save_data.get("quest_generator", {}))
