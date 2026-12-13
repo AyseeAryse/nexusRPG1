@@ -35,8 +35,23 @@
             <div class="menu-subtitle">DEEP SPACE RPG</div>
             <div id="menu-ai-status" class="ai-status">Проверка AI...</div>
             <div class="menu-buttons">
-                <button class="btn btn-primary btn-lg btn-block" onclick="showScreen('char-create')">НОВАЯ ИГРА</button>
+                <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">НОВАЯ ИГРА</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">ЗАГРУЗИТЬ</button>
+                <details class="corridor-menu">
+                    <summary>НЬЮ-ТОКИО · ЖИЗНЬ РАЙОНА</summary>
+                    <p>Пробная кампания · роль дополняет биографию. Кнопки работают без ИИ.</p>
+                    <label for="season-mode">Режим кампании</label>
+                    <select id="season-mode">
+                        <option value="corridor">Свободный район · без бытовых счетов</option>
+                        <option value="season450">90 дней · начать с 450 ₡</option>
+                        <option value="season">90 дней · сохранить деньги героя</option>
+                    </select>
+                    <p id="season-hint" hidden>Работа и счета на 90 дней. Деньги берутся из кошелька героя. Цены и законы пробные.</p>
+                    <button class="btn btn-block" onclick="beginNewGame('corridor/home')">Житель · Письма сестры</button>
+                    <button class="btn btn-block" onclick="beginNewGame('corridor/tech')">Техник · Чужая метка</button>
+                    <button class="btn btn-block" onclick="beginNewGame('corridor/city')">Служащий · Одна машина</button>
+                </details>
+                <button class="btn btn-lg btn-block" id="start-critical-shipment" onclick="beginNewGame('critical_shipment')">КРИТИЧЕСКАЯ ПАРТИЯ</button>
                 <button class="btn btn-lg btn-block" onclick="showScreen('settings'); loadSettings()">НАСТРОЙКИ</button>
             </div>
         </div>
@@ -135,7 +150,7 @@
 
             <!-- Step 0: Mode selection -->
             <div class="creation-step active" id="cstep-0">
-                <div class="step-desc">Выберите способ создания персонажа</div>
+                <div class="step-desc" id="creation-intro">Выберите способ создания персонажа</div>
                 <div class="mode-cards">
                     <div class="mode-card" onclick="setCreationMode('preset')">
                         <div class="mode-icon">🎭</div>
@@ -327,6 +342,18 @@
             </div>
         </div>
 
+        <details id="district-panel" class="hidden" open>
+            <summary id="district-heading"></summary>
+            <div id="district-body"></div>
+        </details>
+        <section id="shipment-panel" class="shipment-panel hidden" aria-label="Критическая партия">
+            <div class="shipment-summary" aria-live="polite">
+                <strong id="shipment-title"></strong>
+                <span id="shipment-status"></span>
+            </div>
+            <div id="shipment-choices" class="shipment-choices"></div>
+        </section>
+
         <!-- Input -->
         <div class="input-bar">
             <input type="text" id="player-input" class="inp player-input"
@@ -334,7 +361,8 @@
                    onkeydown="if(event.key==='Enter')sendAction()">
             <button id="btn-send" class="btn btn-send" onclick="sendAction()">▶</button>
         </div>
-        <div class="quick-actions">
+        <div id="free-play-actions" class="quick-actions">
+            <button class="quick-btn" onclick="quickAction('Подождать сутки')">Подождать сутки</button>
             <button class="quick-btn" onclick="quickAction('Осмотреться вокруг')">👁 Осмотреться</button>
             <button class="quick-btn" onclick="quickAction('Поговорить с ближайшим NPC')">💬 Поговорить</button>
             <button class="quick-btn" onclick="quickAction('Исследовать окрестности')">🔍 Исследовать</button>

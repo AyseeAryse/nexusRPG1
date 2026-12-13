@@ -9,8 +9,11 @@ Smoke-тесты для Flask-сервера.
 Не требуют запуска реального сервера или AI-бэкенда.
 """
 
-import pytest
+import json
+from importlib import import_module
 from unittest.mock import Mock, patch, MagicMock
+
+import pytest
 
 
 class TestServerImport:
@@ -144,3 +147,93 @@ class TestServerIntegration:
         assert len(ORIGINS) > 0
         assert len(FORMATIVE_YEARS) > 0
         assert len(SPECIALIZATIONS) > 0
+
+    def test_single_player_loop(self, monkeypatch, tmp_path):
+        from src.core.engine import GameEngine
+
+        server = import_module("src.server.app")
+
+        engine_paths = {
+            "saves_dir": str(tmp_path / "saves"),
+            "db_dir": str(tmp_path / "database"),
+        }
+        ai = Mock()
+        ai.generate.return_value = "Герой пришёл в мастерскую."
+        narrative = "Герой осмотрел рабочее место."
+        ai.generate_stream.return_value = iter([
+            narrative,
+            '\n[STATE]{"time_minutes": 10, "xp_gained": 12, '
+            '"add_items": [{"name": "Журнал отгрузок"}]}[/STATE]',
+        ])
+        monkeypatch.setattr("src.core.engine.AIConnector", lambda: ai)
+        engine = GameEngine(**engine_paths)
+        monkeypatch.setattr(server, "engine", engine)
+
+        with server.app.test_client() as client:
+            presets = client.get("/api/presets").get_json()
+            response = client.post("/api/character/create", json={"preset_id": presets[0]["id"]})
+            assert response.status_code == 200
+            assert "error" not in response.get_json()
+
+            response = client.post("/api/game/start", json={"name": "Рин Сато"})
+            assert response.status_code == 200
+            started = response.get_json()
+            assert started["narrative"] == ai.generate.return_value
+            before = started["game_state"]
+            assert before["character"]["name"] == "Рин Сато"
+            assert before["location"]["country"] == "Япония"
+            assert client.get("/api/quests").get_json()["active"]
+            before_turn_count = client.get("/api/world").get_json()["turn_count"]
+
+            action = "Осматриваю рабочее место."
+            response = client.post("/api/action/stream", json={"action": action}, buffered=True)
+            assert response.status_code == 200
+            assert response.mimetype == "text/event-stream"
+            events = [
+                json.loads(line.removeprefix("data: "))
+                for line in response.get_data(as_text=True).splitlines()
+                if line.startswith("data: ")
+            ]
+            assert events[-1]["type"] == "done"
+            assert any(event["type"] == "token" and event["data"] == narrative for event in events)
+            after = events[-1]["data"]["game_state"]
+            assert after["character"]["xp"] == before["character"]["xp"] + 12
+            assert after["time"] != before["time"]
+
+            quests = client.get("/api/quests").get_json()
+            inventory = client.get("/api/inventory").get_json()
+            assert any(item["name"] == "Журнал отгрузок" for item in inventory)
+            turn_count = client.get("/api/world").get_json()["turn_count"]
+            assert turn_count == before_turn_count + 1
+            saved = client.post("/api/save", json={"slot_name": "roundtrip"})
+            assert saved.status_code == 200
+            assert saved.get_json()["success"]
+
+            monkeypatch.setattr(server, "engine", GameEngine(**engine_paths))
+            response = client.post("/api/load", json={"slot_name": "roundtrip"})
+            assert response.status_code == 200
+            loaded = response.get_json()
+            assert loaded["success"]
+            assert loaded["game_state"] == after
+            assert loaded["conversation_history"] == engine.state.conversation_history
+            assert loaded["conversation_history"][-2:] == [
+                {"role": "user", "content": action},
+                {"role": "assistant", "content": narrative},
+            ]
+            assert client.get("/api/quests").get_json() == quests
+            assert client.get("/api/inventory").get_json() == inventory
+            assert client.get("/api/world").get_json()["turn_count"] == turn_count
+
+            missing = client.post("/api/load", json={"slot_name": "missing"})
+            assert missing.get_json()["error"]
+            assert client.get("/api/state").get_json() == after
+            assert client.get("/api/world").get_json()["turn_count"] == turn_count
+
+    @pytest.mark.parametrize("path", ["/api/action", "/api/action/stream"])
+    def test_action_rejects_invalid_input(self, path):
+        server = import_module("src.server.app")
+        with server.app.test_client() as client:
+            for data in ("{", "[]", "{}", '{"action": 123}', '{"action": "  "}'):
+                response = client.post(path, data=data, content_type="application/json")
+                assert response.status_code == 400
+                assert response.get_json()["error"] == "Действие не указано"

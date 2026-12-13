@@ -436,11 +436,14 @@ class CraftingSystem:
             return {"can_craft": False, "reason": "Рецепт не найден"}
 
         # Check materials
-        missing = []
+        required = {}
         for mat in recipe["materials"]:
-            has = sum(1 for i in inventory if i.get("name") == mat["name"])
-            if has < mat["qty"]:
-                missing.append(f"{mat['name']} (нужно {mat['qty']}, есть {has})")
+            required[mat["name"]] = required.get(mat["name"], 0) + mat["qty"]
+        missing = []
+        for name, quantity in required.items():
+            has = sum(item.get("qty", 1) for item in inventory if item.get("name") == name and not item.get("installed"))
+            if has < quantity:
+                missing.append(f"{name} (нужно {quantity}, есть {has})")
 
         # Check skill
         skill_val = character.get("skills", {}).get(recipe["skill"], 0)
@@ -453,6 +456,7 @@ class CraftingSystem:
             "skill_value": skill_val + attr_val,
             "difficulty": recipe["difficulty"],
             "recipe": recipe,
+            "required": required,
         }
 
     @staticmethod
@@ -460,27 +464,35 @@ class CraftingSystem:
         """Attempt to craft. Consumes materials, does skill check."""
         check = CraftingSystem.can_craft(recipe_id, inventory, character)
         if not check["can_craft"]:
-            return {"success": False, "reason": "Не хватает материалов", "missing": check["missing_materials"]}
+            return {
+                "success": False, "reason": check.get("reason", "Не хватает материалов"),
+                "missing": check.get("missing_materials", []),
+            }
 
         recipe = check["recipe"]
 
-        # Consume materials
-        for mat in recipe["materials"]:
-            removed = 0
-            for i in range(len(inventory) - 1, -1, -1):
-                if inventory[i].get("name") == mat["name"] and removed < mat["qty"]:
-                    inventory.pop(i)
-                    removed += 1
-
-        # Skill check
+        # Resolve the roll before spending any stacks.
         skill_val = character.get("skills", {}).get(recipe["skill"], 0)
         attr_val = character.get("attributes", {}).get("intelligence", 5)
-        roll_result = dice_roller.skill_check(skill_val, attr_val, 0, recipe["difficulty"])
+        roll_result = dice_roller.skill_check(skill_val, attr_val, recipe["difficulty"])
+        success = roll_result["success"]
+        item = dict(recipe["result"], qty=1) if success else None
 
-        if roll_result["success"]:
-            # Add crafted item
-            item = dict(recipe["result"])
-            item["qty"] = 1
+        needed = check["required"]
+        for i in range(len(inventory) - 1, -1, -1):
+            stack = inventory[i]
+            name = stack.get("name")
+            count = stack.get("qty", 1)
+            consumed = min(needed.get(name, 0), count)
+            if consumed <= 0 or stack.get("installed"):
+                continue
+            needed[name] -= consumed
+            if consumed == count:
+                inventory.pop(i)
+            else:
+                stack["qty"] = count - consumed
+
+        if success:
             inventory.append(item)
             return {"success": True, "item": item, "roll": roll_result}
         else:

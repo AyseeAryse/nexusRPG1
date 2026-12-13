@@ -234,7 +234,7 @@ def _game_time_to_hours(gt: dict) -> int:
     m = gt.get("month", 1) - 1
     d = gt.get("day", 1) - 1
     h = gt.get("hour", 0)
-    return y * 8760 + m * 720 + d * 24 + h
+    return ((y * 12 + m) * 30 + d) * 24 + h
 
 TIER_COOLDOWNS = {
     # tier: (min_hours, max_hours) — игровые часы между событиями этого тира

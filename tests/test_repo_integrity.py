@@ -79,7 +79,8 @@ def test_streaming_turn_uses_same_pre_and_post_ai_pipeline(monkeypatch):
     fake.ai.generate_stream.return_value = iter(["Привет"])
     fake._parse_ai_response.return_value = {"narrative": "Привет", "state_changes": {}}
     fake._finalize_player_action.return_value = {"level_up": None, "defeat": None}
-    fake._get_client_state.return_value = {}
+    fake.resolve_ai_turn.side_effect = GameEngine.resolve_ai_turn.__get__(fake)
+    fake.get_full_state.return_value = {}
 
     monkeypatch.setattr(server, "engine", fake)
     with server.app.test_client() as client:

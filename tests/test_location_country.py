@@ -134,7 +134,7 @@ def test_map_api_city_move_returns_correct_country(monkeypatch):
     server = importlib.import_module("src.server.app")
     state = GameState()
     fake = SimpleNamespace(
-        state=state, galaxy_map=GalaxyMap(), _advance_time=Mock()
+        state=state, galaxy_map=GalaxyMap(), _advance_time=Mock(), _tick_world=Mock()
     )
     fake.state.npc_registry.generate_npc = Mock(return_value={"name": "Тест"})
     monkeypatch.setattr(server, "engine", fake)
@@ -155,7 +155,7 @@ def test_map_api_planet_move_returns_correct_country(monkeypatch):
     server = importlib.import_module("src.server.app")
     state = GameState()
     fake = SimpleNamespace(
-        state=state, galaxy_map=GalaxyMap(), _advance_time=Mock()
+        state=state, galaxy_map=GalaxyMap(), _advance_time=Mock(), _tick_world=Mock()
     )
     fake.state.npc_registry.generate_npc = Mock(return_value={"name": "Тест"})
     monkeypatch.setattr(server, "engine", fake)
