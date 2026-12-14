@@ -911,7 +911,7 @@ async function sendAction(text = null) {
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action.startsWith('Орбита · ') ? action.slice(9).replace(/ · №\d+$/, '') : action, 'player');
+    addNarrativeMessage(action.replace(/^(Орбита|Поставка) · /, '').replace(/ · №\d+$/, ''), 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;

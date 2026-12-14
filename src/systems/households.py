@@ -152,6 +152,7 @@ def settle(area, zone, block):
             690
             + h["rent"]
             - h.pop("meal_credit", 0)
+            - h.pop("filter_credit", 0)
             + rng.randrange(6) * 20
             - 90 * (winner == 0)
             - 55 * (winner == 2)

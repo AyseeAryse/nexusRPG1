@@ -1,0 +1,223 @@
+"""Opt-in three-role playtest. Filters are separate from Orbit's ration market."""
+
+from . import corridor
+
+PREFIX = "Поставка · "
+TITLE = "Фильтры не пришли"
+DAY = corridor.DAY
+ROLES = {
+    "home": {
+        "source": "Сообщение сестры: в доме один запасной фильтр, новый груз задерживается.",
+        "detail": "Ты видишь нужды дома, но не наряд мастерской и не бюджет бюро.",
+        "verb": "Раздать запас соседям",
+        "minutes": 45,
+        "price": 25,
+        "result": "Соседи распределили резерв. Два дома сэкономят по 15 ₡ на ближайшей сверке.",
+        "trust": 2,
+    },
+    "tech": {
+        "source": "Наряд смены: поставка задержана, две заявки на замену ждут.",
+        "detail": "Тебе доступен наряд на временный ремонт, но не разрешение на транспорт.",
+        "verb": "Восстановить резервный фильтр",
+        "minutes": 120,
+        "price": 0,
+        "result": "Резерв восстановлен. Две заявки сняты с очереди, смена выплатила 45 ₡.",
+        "reward": 45,
+        "trust": 1,
+    },
+    "city": {
+        "source": "Запись в реестре бюро: у машины нет окна на разгрузку.",
+        "detail": "Ты можешь подтвердить окно, но не распоряжаешься домашним или ремонтным резервом.",
+        "verb": "Согласовать окно разгрузки",
+        "minutes": 60,
+        "price": 0,
+        "result": "Бюро согласовало окно. Партия придёт на двое суток раньше.",
+        "trust": 1,
+    },
+}
+READ = "Проверить сводку"
+FOLLOW = "Проверить изменения"
+PASS = "Не вмешиваться"
+WAIT = "Дождаться следующего утра"
+
+
+def state_for(state):
+    return (state.corridor or {}).get("mvp")
+
+
+def day(m, now):
+    return 1 + (now - m["start"]) // DAY
+
+
+def start(state, now):
+    state.corridor["mvp"] = {
+        "version": 1, "start": now, "read": False, "decision": None,
+        "checked": False, "arrival_day": 6, "arrived": False, "emergency": False,
+        "households_helped": 0, "repairs": 0, "filters": 0, "trust": 0,
+        "month": None, "revision": 0,
+    }
+    return (
+        "Фильтры не пришли. Открой «Сегодня» и проверь сообщение по своей роли. "
+        "Можно помочь, отказаться или просто подождать. Район продолжит работу без тебя."
+    )
+
+
+def advance(state, now):
+    m = state_for(state)
+    if not m:
+        return
+    today = day(m, now)
+    if today >= 4 and m["decision"] is None:
+        m["decision"] = "missed"
+        m["revision"] += 1
+    if today >= 4 and not m["emergency"] and not m["arrived"] and m["arrival_day"] > 4:
+        # The district borrows a filter if the player has not secured one at home.
+        m["emergency"] = not m["households_helped"] and not m["repairs"]
+    if today >= m["arrival_day"] and not m["arrived"]:
+        m["arrived"] = True
+        m["filters"] = 6 - int(m["emergency"])
+        m["revision"] += 1
+    if today >= 31 and m["month"] is None:
+        m["month"] = {
+            k: m[k] for k in ("arrival_day", "filters", "trust", "households_helped",
+                              "repairs", "emergency", "decision")
+        }
+
+
+def view(engine):
+    s = engine.state
+    m = state_for(s)
+    if not m or s.phase != "playing":
+        return None
+    now = engine._campaign_minute()
+    today = day(m, now)
+    role = ROLES[s.corridor["role"]]
+    local = corridor.local(s) and not engine.combat_engine.in_combat
+    actions = []
+
+    def add(verb, minutes):
+        actions.append({"title": verb, "minutes": minutes,
+                        "label": f"{PREFIX}{verb} · №{m['revision']}"})
+
+    if m["arrived"]:
+        status = f"Партия принята на {m['arrival_day']}-е утро. Доступно фильтров: {m['filters']}."
+        if m["emergency"]:
+            status += " Один оставили в счёт аварийного займа."
+    else:
+        status = f"Партия задержана. Приёмка ожидается на {m['arrival_day']}-е утро."
+    if m["month"]:
+        note = ("На 30-й день исход остался в журнале. Помощь семьям: "
+                f"{m['households_helped']}; снято заявок: {m['repairs']}; доверие: {m['trust']:+d}.")
+    elif m["decision"] == "helped":
+        note = role["result"]
+    elif m["decision"] in ("pass", "missed"):
+        note = "Герой не вмешался. Район ведёт поставку сам."
+    elif today == 1:
+        note = "Сегодня проверь сводку. Помочь или отказаться можно на 2–3-й день."
+    elif not m["read"]:
+        note = "Сначала проверь сводку: без неё нельзя принять решение."
+    else:
+        note = f"Решение доступно до 4-го утра. Нужно {role['minutes']} мин и {role['price']} ₡."
+        if s.character["credits"] < role["price"]:
+            note += " На действие сейчас не хватает денег."
+    if local:
+        if not m["read"]:
+            add(READ, 10)
+        if m["read"] and 2 <= today <= 3 and m["decision"] is None:
+            remaining = m["start"] + 3 * DAY - now
+            if s.character["credits"] >= role["price"] and remaining >= role["minutes"]:
+                add(role["verb"], role["minutes"])
+            if remaining >= 5:
+                add(PASS, 5)
+        if today >= 3 and m["read"] and not m["checked"]:
+            add(FOLLOW, 10)
+        if not m["month"]:
+            add(WAIT, today * DAY + m["start"] - now)
+    else:
+        note += " Для действий вернись в Индустриальный коридор вне боя."
+    return {
+        "title": TITLE, "day": today, "status": status, "note": note, "actions": actions,
+        "source": role["source"] if m["read"] else "",
+        "scope": role["detail"] if m["read"] else "",
+        "month": m["month"],
+    }
+
+
+def route(engine, text):
+    s = engine.state
+    m = state_for(s)
+    normalized = text.casefold().strip(" .!?")
+    verbs = {x.casefold() for x in (READ, FOLLOW, PASS, WAIT, *(r["verb"] for r in ROLES.values()))}
+    intent = normalized[5:].strip() if normalized.startswith("хочу ") else ""
+    if not (text.startswith(PREFIX) or (m and (normalized in verbs or intent in verbs))):
+        return None
+    v = view(engine)
+    options = v["actions"] if v else []
+    selected = next((a for a in options if text == a["label"] or
+                     a["title"].casefold() in (normalized, intent)), None)
+    if not selected:
+        return {"error": "Действие недоступно: проверь роль, срок, адрес и условия в «Сегодня».",
+                "game_state": engine._get_client_state()}
+    if intent:
+        return {"narrative": "Подтверди действие. Время пока не прошло.",
+                "proposals": [selected["label"]], "game_state": engine._get_client_state()}
+    verb = selected["title"]
+    role_key = s.corridor["role"]
+    role = ROLES[role_key]
+    if verb == READ:
+        m["read"] = True
+        msg = role["source"] + " " + role["detail"]
+    elif verb == FOLLOW:
+        m["checked"] = True
+        msg = v["status"] + " " + v["note"]
+    elif verb == WAIT:
+        msg = "Наступает следующее утро."
+    elif verb == PASS:
+        m["decision"] = "pass"
+        msg = "Герой не вмешался. Район занимается поставкой самостоятельно."
+    else:
+        m["decision"] = "helped"
+        m["trust"] = role["trust"]
+        cash = role.get("reward", 0) - role["price"]
+        s.character["credits"] += cash
+        season = s.corridor["season"]
+        season["cost"] += role["price"]
+        season["income"] += role.get("reward", 0)
+        area = s.citylife["districts"]["ind"]
+        group = {"home": "house", "tech": "shop", "city": "office"}[role_key]
+        trust = s.corridor["trust"]
+        trust[group] = min(5, trust[group] + role["trust"])
+        if role_key == "home":
+            poorest = sorted(area["homes"], key=lambda h: h["cash"])[:2]
+            for home in poorest:
+                home["filter_credit"] = home.get("filter_credit", 0) + 15
+            m["households_helped"] = len(poorest)
+        elif role_key == "tech":
+            m["repairs"] = 2
+            firm = area["firms"][0]
+            firm["queue"] = max(0, firm["queue"] - 2)
+        else:
+            m["arrival_day"] = 4
+        msg = role["result"]
+    m["revision"] += 1
+    s.corridor["revision"] += 1
+    s.conversation_history.append({"role": "user", "content": verb})
+    return engine._finish_timed_action(text, msg, selected["minutes"])
+
+
+def prompt(engine):
+    v = view(engine)
+    if not v:
+        return None
+    s = engine.state
+    role = {"home": "житель", "tech": "техник", "city": "сотрудник бюро"}[s.corridor["role"]]
+    facts = " ".join(x for x in (v["status"], v["note"], v["source"], v["scope"]) if x)
+    moves = ", ".join(a["title"] for a in v["actions"])
+    return (
+        "Ты ведущий русскоязычной RPG Nexus. 2387 год. Опиши только видимую сцену "
+        "и известные герою сведения, максимум 2–3 предложения. Не меняй состояние, "
+        "не объявляй выполненные действия, не пиши STATE и не выдумывай исходы. "
+        f"Герой: {s.character.get('name', '')}, роль: {role}. Место: "
+        f"{s.current_location.get('place') or s.current_location.get('city', '')}. "
+        f"Факты: {facts} Доступно (пока не выполнено): {moves}."
+    )

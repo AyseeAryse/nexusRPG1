@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -538,6 +538,10 @@ class GameEngine:
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
 
+        routed = mvp.route(self, action.strip())
+        if routed is not None:
+            return {"immediate": routed}
+
         routed = orbit.route(self, action.strip())
         if routed is not None:
             return {"immediate": routed}
@@ -597,6 +601,16 @@ class GameEngine:
             return {"immediate": self._finish_timed_action(action, result["narrative"], result["minutes"], result.get("dice_results"))}
         if action.strip().casefold() == "подождать сутки":
             return {"immediate": self._finish_timed_action(action, "Прошли одни игровые сутки.", 24 * 60)}
+
+        if mvp.state_for(self.state):
+            # In the closed playtest, only explicit actions change the world.
+            # Unmatched free text is narration, not a legacy heuristic or a new quest.
+            ConversationManager.manage_history(self.state.conversation_history)
+            return {
+                "mechanical_result": None, "mech_action_result": None,
+                "subsystem_result": None, "world_events": [],
+                "triggered_consequences": [], "income_result": None,
+            }
 
         # === V7: SUBSYSTEM TRIGGER — detect hacking/investigation/crafting/combat ===
         subsystem = detect_subsystem_trigger(action)
@@ -717,7 +731,12 @@ class GameEngine:
 
         system_prompt = self._build_system_prompt(action, mechanical_result,
                                                    mech_action_result, subsystem_result)
-        ai_response = self.ai.generate(system_prompt=system_prompt, messages=self.state.conversation_history[-12:])
+        mvp_narration = mvp.state_for(self.state) is not None
+        ai_response = self.ai.generate(
+            system_prompt=system_prompt,
+            messages=self.state.conversation_history[-(4 if mvp_narration else 12):],
+            **({"max_tokens": 96} if mvp_narration else {}),
+        )
         parsed, finalized = self.resolve_ai_turn(action, ai_response)
         level_up_info = finalized["level_up"]
         defeat_result = finalized["defeat"]
@@ -890,6 +909,9 @@ class GameEngine:
                              subsystem_result: Optional[Dict] = None) -> str:
         char = self.state.character
         loc = self.state.current_location
+        brief = mvp.prompt(self) if not (dice_result or mech_result or subsystem_result) else None
+        if brief:
+            return brief
         kb_context = self.kb.get_relevant_context(action, max_tokens=1200)
         wc = self.state.world_context  # world sim tick results
 
@@ -1447,6 +1469,7 @@ class GameEngine:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
             neighborhood.advance(self.state, data)
+            mvp.advance(self.state, now)
 
     def _format_game_time(self) -> str:
         t = self.state.game_time
@@ -1498,6 +1521,7 @@ class GameEngine:
             "corridor": self._corridor_view(),
             "citylife": self._city_view(),
             "orbit": orbit.view(self),
+            "mvp": mvp.view(self),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
             "dispatch": self.state.citylife.get("dispatch", ""),
         }
@@ -1509,7 +1533,7 @@ class GameEngine:
             return {"error": "Сначала создай персонажа."}
         if self.state.phase == "playing":
             return {"error": "Игра уже началась. Для новой игры создай персонажа."}
-        if isinstance(episode, str) and episode.startswith(("corridor/", "season/", "season450/")):
+        if isinstance(episode, str) and episode.startswith(("corridor/", "season/", "season450/", "mvp/")):
             role = episode.split("/", 1)[1]
             data = self.kb.get_file(corridor.FILE)
             if not data or role not in data["roles"] or not self.kb.get_file(critical_shipment.CONTENT_FILE):
@@ -1519,13 +1543,18 @@ class GameEngine:
                 return {"error": "Данные сезона не установлены."}
             now = self._campaign_minute()
             self.state.character["name"] = character_name
-            self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
+            self.state.critical_shipment = (
+                None if seasonal == "mvp"
+                else {"stage": "briefing", "route": None, "opened_minute": now}
+            )
             self.state.phase = "playing"
             intro = corridor.start(self.state, data, role, now)
             self._install_neighborhood(data)
             self._install_households()
             if seasonal != "corridor":
-                intro += "\n\n" + season.start(self.state, seasonal)
+                intro += "\n\n" + season.start(self.state, "season450" if seasonal == "mvp" else seasonal)
+            if seasonal == "mvp":
+                intro += "\n\n" + mvp.start(self.state, now)
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
         if episode is not None:

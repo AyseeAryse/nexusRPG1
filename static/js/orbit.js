@@ -32,6 +32,17 @@ function renderDesk(state) {
         return node;
     }
     add('div',run ? 'Сегодня   /   ' + run.day + (s && run.day<=90 ? ' из 90' : '') : 'Сегодня', 'eyebrow');
+    const mvp = state.mvp;
+    if (mvp) {
+        add('strong',mvp.title,'order-title');
+        add('p',mvp.status);
+        if (mvp.source) add('p',mvp.source);
+        if (mvp.scope) add('small',mvp.scope);
+        add('p',mvp.note);
+        for (const a of mvp.actions) {
+            add('button',a.title + ' · ' + a.minutes + ' мин','order-link').onclick=()=>sendAction(a.label);
+        }
+    }
     const task = street?.task || run?.neighborhood?.task;
     const order = state.work_order;
     if (order) {
@@ -138,7 +149,7 @@ function offerIntent(message, labels) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn intent-option';
-        button.textContent = label.replace(/^(Орбита|Город|Район) · /, '').replace(/ · №\d+$/, '');
+        button.textContent = label.replace(/^(Орбита|Город|Район|Поставка) · /, '').replace(/ · №\d+$/, '');
         button.onclick = () => sendAction(label);
         message.append(button);
     }

@@ -13,7 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import supply
+from src.systems import mvp, supply
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -274,8 +274,11 @@ def api_action_stream():
             pending = ""
             marker = "[STATE]"
             hidden = False
+            mvp_narration = mvp.state_for(game.state) is not None
             for token in game.ai.generate_stream(
-                system_prompt=system_prompt, messages=game.state.conversation_history[-10:],
+                system_prompt=system_prompt,
+                messages=game.state.conversation_history[-(4 if mvp_narration else 10):],
+                **({"max_tokens": 96} if mvp_narration else {}),
             ):
                 if token.startswith("[ОШИБКА"):
                     raise AIResponseError("Ведущий прервал ответ. Ход отменён, его можно повторить.")
