@@ -796,6 +796,8 @@ def api_map_move():
     place = data.get("place", "")
     if planet == "Церера":
         planet = "Пояс астероидов"
+    if isinstance(place, str) and " › Жилой двор " in place:
+        return jsonify({"error": "В гости можно прийти по приглашению."}), 409
     if place and any(place == room["address"] for zone in getattr(engine, "streets", {}).values()
                      for site in zone["sites"] for room in site["rooms"]):
         return jsonify({"error": "Используй действие входа в помещение."}), 409

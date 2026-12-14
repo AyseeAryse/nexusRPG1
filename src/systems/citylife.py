@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor
+from . import corridor, households
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -182,6 +182,9 @@ def build(galaxy, data, archetypes):
             look=z["look"],
             sites=sites,
             archetypes=available,
+            stories=[
+                s for s in data["households"] if s["region"] in ("Все", z["planet"])
+            ],
         )
     # Keep legacy lunar saves playable in free mode, with arrivals at the polar colony.
     cities = galaxy.map["Луна"]["cities"]
@@ -244,6 +247,7 @@ def expire(state, now):
     task = state.citylife.get("task")
     if task and now >= task["deadline"]:
         npc = state.npc_registry.npcs[task["name"]]
+        households.register_job(state, npc, False)
         npc["trust"] = max(0, npc["trust"] - 1)
         notice = f"{npc['name']} · {npc['miss']}"
         state.citylife.update(task=None, notice=notice)
@@ -332,6 +336,7 @@ def view(state, catalog, creation, now):
                 result["look"] += " " + r["look"]
                 here = i, j, site, r, tags, rank
     if not here:
+        households.household_view(state, zone, now, day, result, button, citizen)
         return result
     i, j, site, r, tags, rank = here
     if (
@@ -357,6 +362,10 @@ def view(state, catalog, creation, now):
         line = f"{name} · {npc['role']} · {npc['appearance'][0]}"
         known = npc["met_count"] > 0
         if known:
+            home = households.accounts(
+                state, zone, households.household_number(i, slot)
+            )
+            line += " · " + households.LEVELS[home["ranks"][i // 2]]
             line += f" · {npc['personality']}, речь — {npc['speech_style']}. Доверие {npc['trust']}/5."
             if npc["notes"]:
                 line += " " + npc["notes"][-1]
@@ -373,6 +382,7 @@ def view(state, catalog, creation, now):
             button(f"Взять подработку · {name} · {target['job']}", "take", 5, name)
             if npc["trust"] >= npc["threshold"] and (rank >= 2 or tags):
                 button(f"Вместе со сменой · {name} · {target['job']}", "team", 10, name)
+    households.household_view(state, zone, now, day, result, button, citizen)
     return result
 
 
@@ -391,6 +401,8 @@ def act(state, catalog, creation, now, text):
     if not a:
         return None
     zone = catalog[tuple(loc[f] for f in GEO)]
+    if a["op"] in ("support", "visit", "leave", "help", "fund", "introduce", "skip"):
+        return households.act(state, zone, now, a, citizen)
     i, j, site = next(
         (i, j, site)
         for i, site in enumerate(zone["sites"])
@@ -414,6 +426,7 @@ def act(state, catalog, creation, now, text):
             state.corridor["season"]["income"] += pay
         npc["trust"] = min(5, npc["trust"] + 1)
         npc["completed"] += 1
+        households.register_job(state, npc, True)
         msg = f"{name} · «{task['job']}» — принято. +{pay} ₡. Совместных дел — {npc['completed']}."
         memory.update(task=None, paid=day)
         # Personal introductions cross the street. Do not register a stranger as met.
@@ -461,7 +474,7 @@ def act(state, catalog, creation, now, text):
             )
             team = a["op"] == "team"
             duration = (135 if team else 90) - 5 * rank - 10 * len(tags)
-            pay = (80 if team else 45) + 3 * rank
+            pay = (80 if team else 45) + 3 * rank + households.bonus(state, zone, i)
             memory["task"] = dict(
                 name=name,
                 dest=full_address(loc, target),

@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -955,6 +955,12 @@ class GameEngine:
         street = self._city_view()
         if street and street["rooms"]:
             parts.extend(filter(None, [street["look"], street["task"]]))
+            district = street.get("community", {})
+            parts.extend(district.get("bulletin", [])[-1:])
+            if district.get("visit"):
+                parts.extend(street["people"])
+                parts.extend(district["visit"])
+                parts.append("Сведения о доме известны участникам разговора. Состояние семьи меняет только движок.")
             if any(room["current"] for room in street["rooms"]):
                 parts.append("Помещение — " + loc["place"] + ". Присутствуют только люди текущей смены.")
                 parts.extend(street["people"])
@@ -1551,7 +1557,9 @@ class GameEngine:
             t.update(day=day + 1, month=month + 1, year=t["year"] + years)
 
         self._settle_background_shipment()
-        citylife.expire(self.state, self._campaign_minute())
+        now = self._campaign_minute()
+        households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
+        citylife.expire(self.state, now)
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
@@ -1629,6 +1637,7 @@ class GameEngine:
             self.state.phase = "playing"
             intro = corridor.start(self.state, data, role, now)
             self._install_neighborhood(data)
+            self._install_households()
             if seasonal != "corridor":
                 intro += "\n\n" + season.start(self.state, seasonal)
             self.state.conversation_history.append({"role": "assistant", "content": intro})
@@ -1640,6 +1649,7 @@ class GameEngine:
 
         self.state.character["name"] = character_name
         self.state.phase = "playing"
+        self._install_households()
 
         origin_name = self.state.character.get("origin_name", "")
         origin_id = self.state.character.get("origin", "")
@@ -1674,6 +1684,9 @@ class GameEngine:
             self.state.conversation_history.append({"role": "assistant", "content": narrative})
             return {"narrative": narrative, "warning": result["error"], "game_state": self._get_client_state()}
         return result
+
+    def _install_households(self):
+        households.install(self.state, self.streets, citylife.day_at(self._campaign_minute()))
 
     def _city_view(self):
         if self.state.phase != "playing" or self.critical_shipment_active():
@@ -1806,6 +1819,8 @@ class GameEngine:
             quest["notes"].append(narrative)
             self.advance_quest(quest)
         self._finalize_player_action(action, {"narrative": narrative, "state_changes": {"_custom_time": result["minutes"]}})
+        if progress["stage"] == "arrived":
+            self._install_households()
         self._tick_world()
         response = {"narrative": narrative, "game_state": self._get_client_state()}
         if "dice_results" in result:
@@ -1958,6 +1973,8 @@ class GameEngine:
         self._profile_labels()
         if self.state.corridor:
             self._install_neighborhood(self.kb.get_file(corridor.FILE))
+        if self.state.phase in ("playing","combat") and not self.critical_shipment_active():
+            self._install_households()
         self.consequences = ConsequenceTracker.from_dict(save_data.get("consequences", {}))
         self.world_ticker = WorldTicker.from_dict(save_data.get("world_ticker", {}))
         self.quest_generator = ProceduralQuestGenerator.from_dict(save_data.get("quest_generator", {}))

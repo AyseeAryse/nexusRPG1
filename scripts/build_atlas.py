@@ -42,7 +42,7 @@ summary{cursor:pointer;color:#12675e;font-weight:600;font-size:15px;padding:7px 
 <circle cx="320" cy="330" r="270"/><circle cx="320" cy="330" r="205"/><circle cx="320" cy="330" r="160"/>
 <path d="M80 490L550 100M160 70L470 600M120 300L590 400"/><circle cx="320" cy="330" r="100" fill="#184950"/></g>
 <circle cx="483" cy="205" r="8" fill="#ffc477"/><circle cx="380" cy="479" r="5" fill="#98e7cc"/></svg>
-<div class="tag">NexusRPG &nbsp; / &nbsp; Мир игры &nbsp; / &nbsp; 13.12.2026</div><h1>Там, где<br>слышно дождь</h1>
+<div class="tag">NexusRPG &nbsp; / &nbsp; Мир игры &nbsp; / &nbsp; 14.12.2026</div><h1>Там, где<br>слышно дождь</h1>
 <p>Нью-Токио, южный полюс Луны и три поселения Марса. История одного мира глазами людей, которые живут в разных его частях.</p>
 <nav><a href="#map">Карта района</a><a href="#season">Сезон · 90 дней</a><a href="#week">Три героя</a><a href="#s13">10 решений автора</a></nav>
 </header>"""
@@ -328,10 +328,47 @@ def directory_section():
 
 
 directory_section()
+
+
+def household_section():
+    sample = json.loads((p / "HOUSEHOLD_RUNS.json").read_text(encoding="utf-8"))
+    city = json.loads(
+        (ROOT / "game_data/active/world/citylife_2387.json").read_text(encoding="utf-8")
+    )
+    parts = [
+        """<p>Когда герой уезжает, жильцы продолжают работать и решать свои дела. За пять суток предприятия разбирают заказы и выплачивают зарплату. Через три расчёта у каждого дома появляется итог.</p>
+    <div class="fact"><b>Как попасть в гости</b><br>Познакомься с сотрудником и выполни его поручение. При доверии 2 на районной доске появится приглашение. Вечером можно познакомиться со вторым жильцом, предложить время, внести 120 ₡ или просто послушать.</div>
+    <h3>Что жители решили самостоятельно</h3>
+    <p>Контрольная кампания без игрока. Каждая полоса показывает последние 15 дней к указанной дате. По 320 решений в строке.</p>
+    <small><b style="color:#11665e">■ Завершили</b> &nbsp; <b style="color:#a14623">■ Отложили</b></small>"""
+    ]
+    for r in sample:
+        parts.append(f"""<div class="case" style="margin-top:8px;padding:14px">
+        <b>День {r["days"]}</b> · {r["solved"]} завершили, {r["delayed"]} отложили
+        <div style="background:#c56744;border-radius:6px;overflow:hidden;margin:7px 0"><div style="background:#11665e;height:12px;width:{100 * r["solved"] / r["homes"]:.2f}%"></div></div>
+        <small>Медиана остатка {r["median"]} ₡ · с долгом {r["debt"]} из {r["homes"]}</small></div>""")
+    parts.append("""<p>За десять игровых лет движок рассчитал 28 800 районных решений и 76 800 исходов домашних дел. Одни и те же истории могут повторяться. Данные взяты из одного прогона с идентификатором balance.</p>
+    <h3>Домашние истории</h3><p>В каждом регионе доступны шесть общих историй и две местные. У каждой четыре исхода. Здесь раскрыты последствия.</p>""")
+    for story in city["households"]:
+        parts.append(f"""<details class="case" data-house><summary>{story["region"]} · {story["title"]}</summary><p>{story["scene"]}</p>
+        <p><strong>{story["work"]}</strong><br>{story["helped"]}</p>
+        <p><strong>{story["fund"]}</strong><br>{story["funded"]}</p>
+        <p><b>Уладили сами</b><br>{story["solved"]}</p>
+        <p><b>Отложили</b><br>{story["delayed"]}</p></details>""")
+    section(
+        "families",
+        "Пока тебя нет",
+        "Дома и смены",
+        "Плейтест · 320 домохозяйств · 160 предприятий",
+        "".join(parts),
+    )
+
+
+household_section()
 page = (
     page.replace("__NAV__", "".join(nav))
     + """
-<footer>NexusRPG · редакция 13.12.2026 · По WB-001–099 и материалам пробной кампании. Справочник для автора содержит спойлеры.</footer></main>
+<footer>NexusRPG · редакция 14.12.2026 · По WB-001–099 и материалам пробной кампании. Справочник для автора содержит спойлеры.</footer></main>
 <script>
 const many = s => [...document.querySelectorAll(s)];
 function filterStreets(){

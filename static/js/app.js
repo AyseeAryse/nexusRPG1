@@ -2859,18 +2859,52 @@ function renderCity(city) {
         return node;
     }
     function button(item, label, parent = body) {
-        const node = add('button', label + ' · ' + item.minutes + ' мин', parent);
+        const t = item.minutes;
+        const span = [t >= 1440 && Math.floor(t/1440)+' д', t%1440 >= 60 && Math.floor(t%1440/60)+' ч', t%60 && t%60+' мин'].filter(Boolean).join(' ');
+        const node = add('button', label + ' · ' + span, parent);
         node.className = 'btn btn-sm';
         node.onclick = () => sendAction(item.label);
         return node;
     }
+    const community = city.community;
     if (city.task) add('strong', city.task);
+    if (community?.homes.some(row => row.includes('есть новости'))) add('strong', 'У знакомых есть новости. Приглашения на районной доске.');
+    if (community?.visit.length) {
+        const box = add('div', '');
+        box.className = 'home-visit';
+        add('strong', city.look + ' · до 22:00', box);
+        community.visit.forEach(line => add('p', line, box));
+    }
     city.referrals.forEach(line => add('strong', line));
     if (active) add('h4', active.address);
-    add('p', city.look);
+    if (!community?.visit.length) add('p', city.look);
     city.people.forEach(line => add('p', line).className = 'city-neighbor');
     if (active && !city.people.length) add('small', 'Здесь никого нет. Проверь соседнюю комнату или вернись к 08:00.');
-    city.actions.forEach(a => button(a, a.label.replace('Город · ', '')));
+    const isCommunity = a => ['support', 'visit', 'skip'].includes(a.op);
+    city.actions.filter(a => !isCommunity(a)).forEach(a => button(a, a.label.replace('Город · ', '')));
+    if (community) {
+        const group = add('details', '');
+        group.className = 'city-council';
+        add('summary', 'Районная доска · до решения ' + community.next + ' сут. · приглашений ' + community.homes.length, group);
+        if (community.homes.length) {
+            add('strong', 'В гости с 18:00 до 22:00', group);
+            community.homes.forEach(line => add('p', line, group));
+            city.actions.filter(a => a.op === 'visit').forEach(a => button(a, a.label.replace('Город · ', ''), group));
+        } else add('small', 'При доверии 2 знакомые приглашают домой и принимают подпись под обращением.', group);
+        add('strong', 'Куда пойдут средства района', group);
+        add('small', 'Раз в пять суток можно поддержать одну инициативу в одном районе. Итог зависит и от жителей.', group);
+        community.partners.forEach(line => add('p', line, group));
+        if (community.support) add('strong', 'Твоя подпись · ' + community.support, group);
+        city.actions.filter(a => a.op === 'support').forEach(a => button(a, a.label.replace('Город · ', ''), group));
+        add('strong', 'Загрузка предприятий', group);
+        community.firms.forEach(line => add('p', line, group));
+        community.bulletin.slice().reverse().forEach(line => add('small', line, group));
+        const skip = city.actions.find(a => a.op === 'skip');
+        if (skip) {
+            add('small', 'Время пойдёт до 08:00 дня расчёта. Счета и сроки продолжат действовать.', group);
+            button(skip, skip.label.replace('Город · ', ''), group);
+        }
+    }
     if (city.notice) add('small', city.notice);
     if (city.profile) add('p', 'Твоя биография · ' + city.profile);
     const grid = add('div', '');

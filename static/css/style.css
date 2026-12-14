@@ -819,3 +819,7 @@ html, body {
 .option-list [hidden] {display:none!important;}
 .npc-card[hidden]{display:none!important;}
 #city-body .street-grid button:disabled { opacity:.7; }
+.home-visit,.city-council {padding:9px 13px; border:1px solid var(--border); border-radius:6px; margin:8px 0; background:var(--bg2);}
+.home-visit {border-left:3px solid var(--cyan);}
+#city-panel .city-council summary {padding:3px 0;}
+.city-council strong {margin-top:9px;}
