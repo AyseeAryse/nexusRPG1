@@ -93,3 +93,6 @@ body.drawer .desktop-mvp #veil {display:block;position:fixed;inset:52px 0 0;z-in
 .mvp-start-body p { margin:0 0 4px; line-height:1.5; }
 .mvp-start-body .btn { text-align:left; white-space:normal; }
 .desktop-map-detail [role="status"]:empty { display:none; }
+.mvp-followup {border-top:1px solid var(--desk-rule); margin-block:12px; padding-block:9px}
+.mvp-followup strong {color:var(--desk-accent)}
+.mvp-followup p {margin-block:5px 8px}

@@ -1817,6 +1817,11 @@ async function renderQuestsPanel(container) {
             add(summary,'p',m.status);
             add(summary,'p',m.note);
             if (m.source) add(summary,'p',m.source);
+            if (m.followup) {
+                const story = add(container,'section','','quest-item');
+                add(story,'h3',m.followup.title,'panel-section-title');
+                add(story,'p',m.followup.note);
+            }
             const history = add(container,'section','','quest-item');
             add(history,'h3','События района','panel-section-title');
             const entries = gameState.corridor?.journal || [];

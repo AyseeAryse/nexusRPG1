@@ -143,6 +143,11 @@
         "src": "locations/bench-late.webp",
         "alt": "Испытательный стенд, поздняя смена",
         "variant": "late"
+      },
+      {
+        "src": "locations/bench-service.webp",
+        "alt": "Испытательный стенд: сервисная крышка открыта, кассета выдвинута",
+        "variant": "service"
       }
     ],
     "depot": [

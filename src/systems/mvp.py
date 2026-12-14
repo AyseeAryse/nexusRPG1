@@ -1,6 +1,6 @@
 """Opt-in three-role playtest. Filters are separate from Orbit's ration market."""
 
-from . import corridor, neighborhood
+from . import corridor, mvp_case, neighborhood
 
 PREFIX = "Поставка · "
 TITLE = "Фильтры не пришли"
@@ -77,6 +77,7 @@ def advance(state, now):
         m["arrived"] = True
         m["filters"] = 6 - int(m["emergency"])
         m["revision"] += 1
+    mvp_case.advance(state.corridor, m, now)
     if today >= 31 and m["month"] is None:
         m["month"] = {
             k: m[k] for k in ("arrival_day", "filters", "trust", "households_helped",
@@ -120,7 +121,12 @@ def view(engine):
         note = f"Решение доступно до 4-го утра. Нужно {role['minutes']} мин и {role['price']} ₡."
         if s.character["credits"] < role["price"]:
             note += " На действие сейчас не хватает денег."
+    chapter = mvp_case.view(s.corridor, m, now)
     if local:
+        data = engine.kb.get_file(corridor.FILE)
+        room = corridor.position(s, data)
+        for verb, minutes in mvp_case.actions(s.corridor, m, now, room):
+            add(verb, minutes)
         if not m["read"]:
             add(READ, 10)
         if m["read"] and 2 <= today <= 3 and m["decision"] is None:
@@ -138,10 +144,12 @@ def view(engine):
     return {
         "title": TITLE, "day": today, "status": status, "note": note, "actions": actions,
         "role_id": s.corridor["role"], "shipment_arrived": m["arrived"],
+        "reserve_repaired": bool(m["repairs"]),
         "merchant": merchant(engine),
         "source": role["source"] if m["read"] else "",
         "scope": role["detail"] if m["read"] else "",
         "month": m["month"],
+        **({"followup": chapter} if chapter else {}),
     }
 
 
@@ -149,7 +157,7 @@ def route(engine, text):
     s = engine.state
     m = state_for(s)
     normalized = text.casefold().strip(" .!?")
-    verbs = {x.casefold() for x in (READ, FOLLOW, PASS, WAIT, *(r["verb"] for r in ROLES.values()))}
+    verbs = {x.casefold() for x in (READ, FOLLOW, PASS, WAIT, *mvp_case.VERBS, *(r["verb"] for r in ROLES.values()))}
     intent = normalized[5:].strip() if normalized.startswith("хочу ") else ""
     if not (text.startswith(PREFIX) or (m and (normalized in verbs or intent in verbs))):
         return None
@@ -166,7 +174,12 @@ def route(engine, text):
     verb = selected["title"]
     role_key = s.corridor["role"]
     role = ROLES[role_key]
-    if verb == READ:
+    if verb in mvp_case.VERBS:
+        now = engine._campaign_minute()
+        region = engine.kb.get_file(corridor.FILE)
+        present = {person["id"] for person in neighborhood.view(s, region, now)["present"]}
+        msg = mvp_case.apply(s.corridor, m, verb, now, present)
+    elif verb == READ:
         m["read"] = True
         msg = role["source"] + " " + role["detail"]
     elif verb == FOLLOW:
@@ -202,13 +215,14 @@ def route(engine, text):
             m["arrival_day"] = 4
         msg = role["result"]
         if role_key == "tech":
+            m["followup"] = mvp_case.new_case()
             hours, remainder = divmod(selected["minutes"], 60)
             duration = f"{hours} ч {remainder} мин" if remainder else f"{hours} ч"
             msg = (
                 "В наряде смены напротив двух заявок на замену теперь стоит отметка: "
                 "«Резерв восстановлен».\n"
                 f"Груз всё равно ждём к {m['arrival_day']}-му дню.\n\n"
-                f"Время: {duration} · Выплата: +{cash} ₡."
+                f"Время: {duration} · Выплата: +{cash} ₡.\n\n{mvp_case.HOOK}"
             )
     m["revision"] += 1
     s.corridor["revision"] += 1
@@ -222,7 +236,8 @@ def prompt(engine):
         return None
     s = engine.state
     role = {"home": "житель", "tech": "техник", "city": "сотрудник бюро"}[s.corridor["role"]]
-    facts = " ".join(x for x in (v["status"], v["note"], v["source"], v["scope"]) if x)
+    facts = " ".join(x for x in (v["status"], v["note"], v["source"], v["scope"],
+                                v.get("followup", {}).get("note")) if x)
     moves = ", ".join(a["title"] for a in v["actions"])
     return (
         "Ты ведущий русскоязычной RPG Nexus. 2387 год. Опиши только видимую сцену "

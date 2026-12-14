@@ -46,6 +46,16 @@ function renderDesk(state) {
         add('strong', mvp.title, 'order-title');
         add('p', mvp.status);
         add('p', mvp.note);
+        if (mvp.followup) {
+            const story = add('section', '', 'mvp-followup');
+            story.append(desktopElement('strong', mvp.followup.title), desktopElement('p', mvp.followup.note));
+            if (mvp.followup.destinations.length) {
+                const map = desktopElement('button', 'На карте: ' + mvp.followup.destinations.join(' / '), 'desktop-counter');
+                map.type = 'button';
+                map.onclick = () => togglePanel('map');
+                story.append(map);
+            }
+        }
         if (b) add('small', 'К утру −' + b.next + ' ₡' + (b.debt ? ' · долг ' + b.debt + ' ₡' : ''));
         if (mvp.source) {
             const sources = add('details', '');

@@ -76,12 +76,18 @@ function matchArt(img, item, fallback) {
     return true;
 }
 
+function locationArt(state, key) {
+    if (key === 'bench' && state?.mvp?.role_id === 'tech' && !state.mvp.reserve_repaired) {
+        return artEntry('locations',key,'service');
+    }
+    return artEntry('locations', key, state?.mvp?.day >= 3 && !state.mvp.shipment_arrived ? 'late' : 'default');
+}
+
 function placeArtwork(state) {
     const loc = state.corridor?.neighborhood;
     const slot = document.getElementById('desktop-location');
     const current = loc?.location_id;
-    const late = state.mvp?.day >= 3 && !state.mvp?.shipment_arrived;
-    slot.hidden = !matchArt(slot.querySelector('img'), artEntry('locations', current, late?'late':'default'),
+    slot.hidden = !matchArt(slot.querySelector('img'), locationArt(state,current),
         artEntry('locations', current));
     slot.querySelector('figcaption').textContent = state.location?.place?.split(' › ').slice(-2).join(' · ') || '';
     const people = document.getElementById('desktop-people');
@@ -321,7 +327,7 @@ function drawDesktopMap(graph, destination = null) {
         for (const [id,btn] of roomButtons) btn.setAttribute('aria-pressed',String(id === n.id));
         detail.replaceChildren(desktopElement('h3',n.name),desktopElement('p',n.building));
         const image = desktopElement('img');
-        if (matchArt(image,artEntry('locations',n.id))) detail.append(image);
+        if (matchArt(image, locationArt(gameState,n.id), artEntry('locations',n.id))) detail.append(image);
         if (n.id === graph.current) { detail.append(desktopElement('p','Ты здесь.')); return; }
         if (n.locked || !route || !first?.move) {
             detail.append(desktopElement('p', n.locked
