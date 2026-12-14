@@ -1196,6 +1196,9 @@ class GameEngine:
         target = mech.get("target", "")
         result = {"type": action_type}
 
+        if action_type in ("buy", "sell") and mvp.state_for(self.state):
+            return {"type": action_type, "error": "Торгуй у прилавка через окно разговора."}
+
         if action_type == "buy":
             from src.systems.district_factions import shop_offer
             shop_items = shop_offer(self)["items"]

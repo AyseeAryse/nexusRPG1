@@ -131,6 +131,8 @@ def view(state, data, now):
         notice="",
         look="",
         place="",
+        location_id=None,
+        present=[],
     )
     if planet not in OPENING:
         return result
@@ -151,6 +153,7 @@ def view(state, data, now):
     if not (room or buttons):
         return result
 
+    result["location_id"] = room
     stocks = net["stock"][planet]
     result["place"] = state.current_location["district"]
     result["market"] = " · ".join(
@@ -182,6 +185,7 @@ def view(state, data, now):
         here = at == room
         line = n["name"] + " · " + n["role"] + " · " + site["name"]
         if here:
+            result["present"].append({"id": key, "name": n["name"], "role": n["role"]})
             line += " · " + n["look"]
             outcome = net["outcomes"].get(key)
             if outcome:

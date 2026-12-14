@@ -454,6 +454,8 @@ def api_delete_save():
 # ---- API: Shop & Economy ----
 @app.route("/api/shop")
 def api_shop():
+    if mvp.state_for(engine.state):
+        return jsonify({"items": [], "error": "Торговля доступна у местных продавцов."}), 403
     return jsonify(shop_offer(engine))
 
 
@@ -462,6 +464,9 @@ def api_shop_buy():
     """Buy an item from the shop."""
     data = request.json
     item_id = data.get("item_id", "")
+    if mvp.state_for(engine.state):
+        result, status = mvp.purchase(engine, item_id, data.get("quote"))
+        return jsonify(result), status
     items = shop_offer(engine)["items"]
     item = next((i for i in items if i["id"] == item_id), None)
     if not item:
@@ -491,6 +496,8 @@ def api_shop_buy():
 def api_shop_sell():
     """Sell an item from inventory (50% of base price)."""
     data = request.json
+    if mvp.state_for(engine.state):
+        return jsonify({"error": "Скупка в этом плейтесте недоступна."}), 403
     inv_index = data.get("index", -1)
     if inv_index < 0 or inv_index >= len(engine.state.inventory):
         return jsonify({"error": "Предмет не найден в инвентаре"}), 404
@@ -829,9 +836,11 @@ def api_map_location():
                  corridor.options(engine.state, data, engine._campaign_minute()) if dest and not event}
         district_graph = {
             "current": current,
-            "nodes": [{"id": key, "name": room["name"], "locked": not corridor.allowed(run, room["key"]),
-                       "move": moves.get(key)} for key, room in data["rooms"].items()],
+            "nodes": [{"id": key, "name": room["name"], "building": room["building"],
+                       "locked": not corridor.allowed(run, room["key"]), "move": moves.get(key)} for key, room in data["rooms"].items()],
             "edges": list(corridor.roads(run, data)),
+            "routes": {key: {"minutes": cost, "steps": path} for key, (cost, path)
+                       in corridor.paths(run, data, current).items()} if current else {},
         }
     return jsonify({
         "district_graph": district_graph,

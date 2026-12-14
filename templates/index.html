@@ -6,6 +6,7 @@
     <title>NEXUS RPG</title>
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="stylesheet" href="/static/css/orbit.css">
+    <link rel="stylesheet" href="/static/css/desktop.css">
 </head>
 <body>
     <!-- LOADING OVERLAY -->
@@ -274,6 +275,13 @@
         <header class="orbit-head">
             <button class="draw-nav" aria-controls="rail" aria-expanded="false" onclick="drawer()">Разделы</button>
             <div class="orbit-word"><i></i>NEXUS</div>
+            <nav class="desktop-tabs" aria-label="Основные разделы">
+                <button type="button" data-desktop-tab="scene" aria-current="page" onclick="closeSidePanel()">Сцена</button>
+                <button type="button" data-desktop-tab="map" onclick="togglePanel('map')">Карта</button>
+                <button type="button" data-desktop-tab="quests" onclick="togglePanel('quests')">Журнал</button>
+                <button type="button" data-desktop-tab="character" onclick="togglePanel('character')">Персонаж</button>
+                <button type="button" data-desktop-tab="inventory" onclick="togglePanel('inventory')">Инвентарь</button>
+            </nav>
             <div id="game-location"></div>
             <time id="game-time"></time>
             <select class="skin" aria-label="Оформление" title="Оформление">
@@ -321,7 +329,7 @@
                 <button class="nav-link" data-mark="14" onclick="togglePanel('factions')" title="Фракции">Фракции</button>
                 <button class="nav-link" data-mark="15" onclick="togglePanel('world')" title="Новости мира">Сводка</button><div class="eyebrow">Дела</div>
 <button class="nav-link" data-mark="13" onclick="togglePanel('quests')" title="Квесты">Задания</button>
-                <button class="nav-link" data-mark="7" onclick="togglePanel('shop')" title="Магазин">Магазин</button>
+                <button class="nav-link" data-mark="7" id="global-shop-link" onclick="togglePanel('shop')" title="Магазин">Магазин</button>
                 <button class="nav-link" data-mark="10" onclick="togglePanel('crafting')" title="Крафтинг">Мастерская</button>
                 <button class="nav-link" data-mark="12" onclick="togglePanel('investigation')" title="Расследования">Расследования</button><div class="eyebrow">Системы</div>
 <button class="nav-link" data-mark="5" onclick="togglePanel('ship')" title="Корабль">Корабль</button>
@@ -367,13 +375,13 @@
         </section>
 
         <!-- Input -->
+        <section id="mvp-options" class="hidden" aria-label="Варианты действия"></section>
         <div class="input-bar">
             <input type="text" id="player-input" class="inp player-input"
                    placeholder="Что ты делаешь? «Хочу…» покажет варианты"
                    onkeydown="if(event.key==='Enter')sendAction()">
             <button id="btn-send" class="btn btn-send" aria-label="Отправить" onclick="sendAction()">↑</button>
         </div>
-        <section id="mvp-options" class="hidden" aria-label="Варианты действия"></section>
         <div id="free-play-actions" class="quick-actions">
             <button class="quick-btn" onclick="quickAction('Подождать сутки')">Подождать сутки</button>
             <button class="quick-btn" onclick="quickAction('Осмотреться вокруг')">Осмотреться</button>
@@ -385,7 +393,13 @@
         </div>
         </div>
         <aside id="today" aria-label="Сегодня">
+            <figure id="desktop-location" hidden>
+                <img alt="" decoding="async">
+                <figcaption></figcaption>
+            </figure>
+            <div id="desktop-people"></div>
             <div id="today-info"></div>
+            <div id="desktop-merchant"></div>
             <button type="button" id="extra-desk-toggle" class="desk-link hidden" aria-expanded="false">Остальные дела района</button>
             <details id="links-panel" class="hidden">
                 <summary>Биография и связи</summary>
@@ -408,5 +422,6 @@
 
     <script src="/static/js/app.js"></script>
     <script src="/static/js/orbit.js"></script>
+    <script src="/static/js/desktop.js"></script>
 </body>
 </html>

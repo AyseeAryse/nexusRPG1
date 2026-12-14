@@ -1195,6 +1195,7 @@ function updateGameUI(state) {
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
     renderCity(state.citylife);
+    if (state.mvp) document.getElementById('player-input').placeholder = 'Своё действие…';
     document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
     renderDesk(state);
 }
@@ -1420,17 +1421,19 @@ function removeTypingIndicator(id) {
 // ---- Side Panels — FIXED: Russian skill names ----
 function togglePanel(panel) {
     drawer(false);
+    if (gameState?.mvp && panel === "shop") return;
     const sp = document.getElementById('side-panel');
     if (!sp.classList.contains('hidden') && sp.dataset.current === panel) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
     sp.dataset.current = panel;
+    desktopTab(panel);
     const title = document.getElementById('side-panel-title');
     const content = document.getElementById('side-panel-content');
     const panels = {
         character:     ['ПЕРСОНАЖ',       renderCharacterPanel],
         inventory:     ['ИНВЕНТАРЬ',      renderInventoryPanel],
         implants:      ['ИМПЛАНТЫ',       renderImplantPanel],
-        quests:        ['КВЕСТЫ',         renderQuestsPanel],
+        quests:        [gameState?.mvp ? 'ЖУРНАЛ' : 'КВЕСТЫ', renderQuestsPanel],
         shop:          ['МАГАЗИН',        renderShopPanel],
         world:         ['НОВОСТИ МИРА',   renderWorldPanel],
         map:           ['КАРТА',          renderMapPanel],
@@ -1447,7 +1450,7 @@ function togglePanel(panel) {
     if (p) { title.textContent = p[0]; p[1](content); }
 }
 
-function closeSidePanel() { document.getElementById('side-panel').classList.add('hidden'); }
+function closeSidePanel() { document.getElementById('side-panel').classList.add('hidden'); desktopTab('scene'); }
 
 function renderCharacterPanel(container) {
     if (!gameState) return;
@@ -1481,11 +1484,13 @@ function renderCharacterPanel(container) {
     html += renderCharacterPanelExtras();
 
     container.innerHTML = html;
+    renderDesktopHero(container);
 }
 
 async function renderInventoryPanel(container) {
     try {
         const items = await (await fetch('/api/inventory')).json();
+        if (gameState?.mvp) { renderDesktopInventory(container, items); return; }
         if (items.length === 0) { container.innerHTML = '<div class="empty-state">Пусто</div>'; return; }
         let html = '<div class="skill-list">';
         items.forEach((i, idx) => {
@@ -1796,7 +1801,21 @@ async function renderQuestsPanel(container) {
             el.append(n);
             return n;
         };
-        if (!data.active?.length && !data.completed?.length) add(container,'p','Нет заданий','empty-state');
+        if (gameState?.mvp) {
+            const m = gameState.mvp;
+            const summary = add(container,'section','','quest-item');
+            add(summary,'h3',m.title,'panel-section-title');
+            add(summary,'p',m.status);
+            add(summary,'p',m.note);
+            if (m.source) add(summary,'p',m.source);
+            const history = add(container,'section','','quest-item');
+            add(history,'h3','События района','panel-section-title');
+            const entries = gameState.corridor?.journal || [];
+            if (!entries.length) add(history,'p','Пока записей нет.');
+            for (const entry of [...entries].reverse()) add(history,'p',entry);
+        } else if (!data.active?.length && !data.completed?.length) {
+            add(container,'p','Нет заданий','empty-state');
+        }
         for (const [name,list] of [['В работе',data.active],['Завершено',data.completed]]) {
             if (!list?.length) continue;
             add(container,'h3',name,'panel-section-title');
@@ -1821,7 +1840,7 @@ async function renderMapPanel(container) {
     container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
         const data = await (await fetch('/api/map/location')).json();
-        if (data.district_graph) { container.replaceChildren(drawDistrictGraph(data.district_graph)); return; }
+        if (data.district_graph) { container.replaceChildren((gameState?.mvp ? drawDesktopMap : drawDistrictGraph)(data.district_graph)); return; }
         let html = '';
 
         // Current location

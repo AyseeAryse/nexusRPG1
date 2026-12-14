@@ -20,7 +20,9 @@ function renderDesk(state) {
     setText('monogram',(c.name || '?').trim().slice(0,1).toUpperCase());
     setText('game-char-class',(c.specialization_name || c.origin_name || 'Герой') + ' · ур. ' + c.level);
     setText('scene-context',[loc.planet,loc.city,run && 'День ' + run.day].filter(Boolean).join('   /   '));
-    setText('scene-title',loc.place?.split(' › ').pop() || loc.district || loc.city || 'История');
+    const roomTitle = loc.place?.split(' › ').pop() || loc.district || loc.city || 'История';
+    setText('scene-title', state.mvp?.title || roomTitle);
+    if (state.mvp) setText('scene-context', [loc.city, roomTitle, 'День ' + run.day].filter(Boolean).join(' / '));
     document.getElementById('game-location').title = document.getElementById('game-location').textContent;
     info.replaceChildren();
     renderConnections(state);
@@ -33,6 +35,7 @@ function renderDesk(state) {
     }
     add('div',run ? 'Сегодня   /   ' + run.day + (s && run.day<=90 ? ' из 90' : '') : 'Сегодня', 'eyebrow');
     const mvp = state.mvp;
+    renderDesktop(state);
     const desk = document.getElementById('today');
     desk.classList.toggle('desk-focus', Boolean(mvp));
     const more = document.getElementById('extra-desk-toggle');
@@ -238,6 +241,7 @@ function renderMvpChoices(view) {
     box.classList.toggle('hidden', !view);
     if (!view) { box.replaceChildren(); return; }
     function show(options, title) {
+        currentDesktopChoices = options;
         box.replaceChildren();
         const header = document.createElement('div');
         header.className = 'eyebrow';
@@ -255,11 +259,13 @@ function renderMvpChoices(view) {
             row.append(b);
             return b;
         };
-        for (const a of options) {
-            const time = a.minutes >= 60 ? Math.floor(a.minutes / 60) + ' ч' + (a.minutes % 60 ? ' ' + a.minutes % 60 + ' мин' : '') : a.minutes + ' мин';
-            add(a.title + ' · ' + time, () => sendAction(a.label));
-        }
-        add('Карта района', () => togglePanel('map'));
+        options.forEach((a, index) => {
+            const b = add('', () => sendAction(a.label));
+            b.classList.add('desktop-choice');
+            b.append(desktopElement('kbd', String(index+1)), desktopElement('span', a.title));
+            const cost = [desktopMinutes(a.minutes), a.price ? '−' + a.price + ' ₡' : ''].filter(Boolean).join(' · ');
+            b.append(desktopElement('small', cost));
+        });
         if (view.actions.length) add('Подсказка ИИ', async function event() {
             this.disabled = true;
             const expected = gameState?.mvp;

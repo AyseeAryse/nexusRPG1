@@ -1,0 +1,91 @@
+/* Compact PC layout for the opt-in district MVP; legacy skins remain unchanged. */
+.desktop-tabs, #desktop-location, #desktop-people, #desktop-merchant {display:none}
+:root[data-skin] #screen-game.desktop-mvp.active {grid-template-columns:minmax(0,1fr) clamp(290px,31vw,520px);grid-template-rows:52px minmax(0,1fr);background:#18191a}
+#screen-game.desktop-mvp {--desk-ink:#ebe4d5;--desk-muted:#aaa9a3;--desk-rule:#3b3e40;--desk-accent:#ddad67;--desk-surface:#202122}
+.desktop-mvp .orbit-head {padding-inline:18px;gap:12px;background:#171818}
+.desktop-mvp .orbit-word {color:var(--desk-ink);font:700 17px var(--story);letter-spacing:.12em}
+.desktop-mvp .orbit-word i,.desktop-mvp .skin,.desktop-mvp #game-location,.desktop-mvp #global-shop-link {display:none}
+.desktop-mvp .desktop-tabs {display:flex;align-self:stretch;overflow-x:auto;flex:1;min-width:0;scrollbar-width:thin}
+.desktop-tabs button {border:none;border-bottom:2px solid transparent;background:none;color:var(--desk-ink);padding:0 15px;white-space:nowrap;font:15px var(--font-body);cursor:pointer}
+.desktop-tabs button:hover,.desktop-tabs button[aria-current] {color:var(--desk-accent);background:#1e1e1c;border-bottom-color:var(--desk-accent)}
+.desktop-mvp .draw-nav {display:block;padding:4px 7px;border-radius:3px}
+.desktop-mvp #rail {display:none}
+body.drawer .desktop-mvp #rail {display:block;position:fixed;inset:52px auto 0 0;z-index:21;width:min(85vw,262px)}
+body.drawer .desktop-mvp #veil {display:block;position:fixed;inset:52px 0 0;z-index:20;background:#0008;border:0}
+#screen-game.desktop-mvp .reading {grid-column:1;grid-row:2;position:static;background:#191a1a}
+.desktop-mvp .scene-banner {min-height:0;padding:18px var(--pad);border-color:var(--desk-rule)}
+.desktop-mvp .scene-banner .horizon {display:none}
+.desktop-mvp .scene-banner h2 {font:550 clamp(22px,2vw,30px)/1.15 var(--story);color:var(--desk-ink);margin:6px 0 0}
+.desktop-mvp .scene-banner .eyebrow {color:var(--desk-muted);font-size:11px}
+.desktop-mvp .narrative-scroll {background:#191a1a;color:var(--desk-ink)}
+.desktop-mvp .msg-gm {font:clamp(16px,1.1vw,18px)/1.61 var(--story);color:var(--desk-ink);max-width:78ch}
+.desktop-mvp .msg-player {border-radius:2px;color:var(--desk-accent);background:#232322;border-color:var(--desk-rule)}
+:root[data-skin] .desktop-mvp #today {display:block;grid-column:2;grid-row:2;padding:22px 18px;background:#191a1a;border-color:var(--desk-rule)}
+.desktop-mvp #today-info {background:transparent;border-color:var(--desk-rule);padding:12px 2px}
+.desktop-mvp #today-info .eyebrow {color:var(--desk-accent)}
+.desktop-mvp #desktop-location:not([hidden]) {display:block;border:1px solid var(--desk-rule)}
+.desktop-mvp #desktop-location img {display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.desktop-mvp #desktop-location figcaption {padding:7px 9px;color:var(--desk-muted);font:12px var(--font-mono)}
+.desktop-mvp #desktop-people:not(:empty),.desktop-mvp #desktop-merchant:not(:empty) {display:grid;gap:7px;margin-block-start:10px}
+.desktop-person {display:flex;gap:9px;align-items:center;color:var(--desk-ink)}
+.desktop-person img {width:40px;height:44px;object-fit:cover;object-position:center 38%}
+.desktop-person small {display:block;color:var(--desk-muted)}
+.desktop-mvp .input-bar {background:#191a1a;border-color:var(--desk-rule);padding-block:9px}
+.desktop-mvp #player-input {border-radius:2px;border-color:var(--desk-rule);background:#212222}
+.desktop-mvp #btn-send {border-radius:2px}
+.desktop-mvp #mvp-options {padding:8px var(--pad);border-top:1px solid var(--desk-rule);max-height:42vh;overflow-y:auto}
+.desktop-mvp #mvp-options .eyebrow {color:var(--desk-muted);margin-bottom:4px}
+.desktop-mvp .mvp-choice-row {display:flex;flex-direction:column;align-items:stretch;gap:0}
+.desktop-mvp .desktop-choice {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;text-align:left;gap:8px;min-height:31px;border:0;border-top:1px solid var(--desk-rule);border-radius:0;background:transparent;color:var(--desk-ink);padding:4px 6px}
+.desktop-choice kbd {color:var(--desk-muted);font:12px var(--font-mono)}
+.desktop-choice small {font:12px var(--font-mono);color:var(--desk-accent)}
+.desktop-mvp .desktop-choice:hover,.desktop-mvp .desktop-choice:focus-visible {background:#2c2822}
+.desktop-mvp .mvp-choice-row>.quick-btn:not(.desktop-choice) {align-self:start;border-radius:2px;margin-block:4px;padding:3px 6px;color:var(--desk-muted);background:transparent;border:1px solid var(--desk-rule)}
+.desktop-counter,#desktop-merchant button,.desktop-hero-picker select {cursor:pointer;border:1px solid var(--desk-rule);border-radius:2px;background:#252525;color:var(--desk-ink);padding:6px 8px;font:14px var(--font-body);text-align:left}
+.desktop-counter:hover,#desktop-merchant button:not(:disabled):hover {border-color:var(--desk-accent)}
+#desktop-merchant table {width:100%;border-collapse:collapse;font:13px var(--font-body)}
+#desktop-merchant td,#desktop-merchant th {text-align:left;border-bottom:1px solid var(--desk-rule);padding:4px}
+#desktop-merchant button:disabled {opacity:.5;cursor:default}
+#screen-game.desktop-mvp .side-panel:not(.hidden) {position:absolute;inset:52px 0 0;width:auto;max-width:none;z-index:11;background:#191a1a;border:none}
+.desktop-mvp .side-panel-header {background:#202222;color:var(--desk-ink)}
+.desktop-mvp .side-panel-content {width:100%;padding:18px clamp(15px,3vw,45px)}
+.desktop-mvp .side-panel:not([data-current=map]) .side-panel-content {max-width:1040px;margin-inline:auto}
+.desktop-hero-picker {border-bottom:1px solid var(--desk-rule);padding-bottom:16px;margin-bottom:16px;display:grid;justify-items:start;gap:7px}
+.desktop-hero-picker img {width:108px;max-height:150px;object-fit:cover}
+.desktop-hero-picker small,.desktop-map-hint {color:var(--desk-muted)}
+.desktop-inventory {list-style:none;margin:5px 0 22px}
+.desktop-inventory li {border-bottom:1px solid var(--desk-rule);padding:8px 0}
+.desktop-map {display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:12px 20px;align-items:start}
+.desktop-map-hint {grid-column:1/-1;font:13px var(--font-body)}
+.desktop-map-scroll {overflow:auto;border:1px solid #344044;scrollbar-width:thin}
+.desktop-plan {height:clamp(440px,70vh,710px);min-width:690px;position:relative;background:#1a2527;background-image:linear-gradient(90deg,#51646925 1px,transparent 1px),linear-gradient(#51646925 1px,transparent 1px);background-size:20px 20px}
+.desktop-plan svg {position:absolute;inset:0;width:100%;height:100%}
+.desktop-plan svg path {vector-effect:non-scaling-stroke;fill:none;stroke-linecap:square;stroke-linejoin:round}
+.desktop-plan svg .corridor-shell {stroke:#526063;stroke-width:15}
+.desktop-plan svg .route-corridor {stroke:#303e3f;stroke-width:11}
+.desktop-plan svg .on-route {stroke:#88cbc7;stroke-width:6;stroke-dasharray:12 4}
+.desktop-plan svg .room-floor {fill:#2f3839;stroke:#667778;stroke-width:3;vector-effect:non-scaling-stroke}
+.desktop-plan svg .room-fixture {fill:#465153;stroke:#232e30;stroke-width:1;vector-effect:non-scaling-stroke}
+.desktop-room {position:absolute;transform:translate(-50%,-50%);width:14%;min-height:40px;display:grid;align-content:center;text-align:center;cursor:pointer;border:1px solid #667778;background:#172223e8;color:#e4eee9;padding:3px 4px;font:13px/1.25 var(--font-body)}
+.desktop-room small {color:#b5c1bd;font:10px/1.2 var(--font-body)}
+.desktop-room[aria-current] {border-color:#8ccecb;background:#2a4646}
+.desktop-room[aria-pressed=true] {outline:2px solid var(--desk-accent);z-index:2}
+.desktop-room.locked {border-style:dashed;color:#b0aeaa}
+.desktop-map-detail {border:1px solid var(--desk-rule);padding:12px;display:grid;gap:7px;color:var(--desk-ink)}
+.desktop-map-detail img {width:100%;aspect-ratio:16/9;object-fit:cover}
+.desktop-map-detail ol {padding-inline-start:20px;color:var(--desk-muted);font-size:13px}
+@media(max-width:960px) {
+ .desktop-tabs button {padding-inline:9px}
+ .desktop-mvp .orbit-head .nav-link svg {display:none}
+ .desktop-mvp .orbit-head .nav-link {font-size:12px}
+}
+@media(max-width:730px) {
+ :root[data-skin] #screen-game.desktop-mvp.active {grid-template-columns:100%;grid-template-rows:52px minmax(0,1fr) auto}
+ .desktop-mvp .orbit-word,.desktop-mvp #game-time {display:none}
+ .desktop-mvp .orbit-head {gap:6px;padding-inline:6px}
+ .desktop-tabs button {font-size:13px}
+ #screen-game.desktop-mvp .reading {min-height:0}
+ :root[data-skin] .desktop-mvp #today {grid-column:1;grid-row:3;max-height:29vh;padding:6px 12px;border-top:1px solid var(--desk-rule)}
+ .desktop-mvp #desktop-location,.desktop-mvp #desktop-people {display:none!important}
+ .desktop-map {grid-template-columns:100%}
+}

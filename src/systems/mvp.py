@@ -1,6 +1,6 @@
 """Opt-in three-role playtest. Filters are separate from Orbit's ration market."""
 
-from . import corridor
+from . import corridor, neighborhood
 
 PREFIX = "Поставка · "
 TITLE = "Фильтры не пришли"
@@ -57,7 +57,7 @@ def start(state, now):
         "month": None, "revision": 0,
     }
     return (
-        "Фильтры не пришли. Открой «Сегодня» и проверь сообщение по своей роли. "
+        "Фильтры не пришли. Проверь сводку по своей роли в разделе «Сцена». "
         "Можно помочь, отказаться или просто подождать. Район продолжит работу без тебя."
     )
 
@@ -95,8 +95,8 @@ def view(engine):
     local = corridor.local(s) and not engine.combat_engine.in_combat
     actions = []
 
-    def add(verb, minutes):
-        actions.append({"title": verb, "minutes": minutes,
+    def add(verb, minutes, price=None):
+        actions.append({"title": verb, "minutes": minutes, "price": price,
                         "label": f"{PREFIX}{verb} · №{m['revision']}"})
 
     if m["arrived"]:
@@ -126,7 +126,7 @@ def view(engine):
         if m["read"] and 2 <= today <= 3 and m["decision"] is None:
             remaining = m["start"] + 3 * DAY - now
             if s.character["credits"] >= role["price"] and remaining >= role["minutes"]:
-                add(role["verb"], role["minutes"])
+                add(role["verb"], role["minutes"], role["price"])
             if remaining >= 5:
                 add(PASS, 5)
         if today >= 3 and m["read"] and not m["checked"]:
@@ -137,6 +137,8 @@ def view(engine):
         note += " Для действий вернись в Индустриальный коридор вне боя."
     return {
         "title": TITLE, "day": today, "status": status, "note": note, "actions": actions,
+        "role_id": s.corridor["role"], "shipment_arrived": m["arrived"],
+        "merchant": merchant(engine),
         "source": role["source"] if m["read"] else "",
         "scope": role["detail"] if m["read"] else "",
         "month": m["month"],
@@ -156,7 +158,7 @@ def route(engine, text):
     selected = next((a for a in options if text == a["label"] or
                      a["title"].casefold() in (normalized, intent)), None)
     if not selected:
-        return {"error": "Действие недоступно: проверь роль, срок, адрес и условия в «Сегодня».",
+        return {"error": "Действие недоступно: проверь роль, срок, адрес и условия в «Сцене».",
                 "game_state": engine._get_client_state()}
     if intent:
         return {"narrative": "Подтверди действие. Время пока не прошло.",
@@ -221,3 +223,51 @@ def prompt(engine):
         f"{s.current_location.get('place') or s.current_location.get('city', '')}. "
         f"Факты: {facts} Доступно (пока не выполнено): {moves}."
     )
+
+
+TRADERS = {
+    "cafe": ("Хозяйка «Отлива»", "У стойки остались порции для ночной смены.", "food", "Готовый обед"),
+    "depot": ("Кладовщик кооператива", "На весовой продают годные детали из возвратной тары.", "parts", "Комплект деталей"),
+}
+
+
+def merchant(engine):
+    """A real local counter backed by the district stock, not the global catalogue."""
+    s = engine.state
+    run = s.corridor or {}
+    if not state_for(s) or s.phase != "playing" or engine.combat_engine.in_combat:
+        return None
+    data = engine.kb.get_file(corridor.FILE)
+    site = corridor.position(s, data)
+    if site not in TRADERS:
+        return None
+    title, greeting, item, name = TRADERS[site]
+    stock = run["network"]["stock"]["Земля"]
+    elapsed = (engine._campaign_minute() - run["since"]) % DAY
+    return dict(site=site, name=title, greeting=greeting, open=elapsed < 960,
+                items=[dict(id=item, name=name, stock=stock[item],
+                            price=neighborhood.rate(stock, item))])
+
+
+def purchase(engine, key, quote):
+    s = engine.state
+    trader = merchant(engine)
+    if not trader or not trader["open"]:
+        return ({"error": "У прилавка никого нет. Торговля доступна только на месте в рабочее время."}, 403)
+    item = next((i for i in trader["items"] if i["id"] == key), None)
+    if not item or not item["stock"]:
+        return ({"error": "Товара нет в наличии."}, 404)
+    if quote != item["price"]:
+        return ({"error": "Цена изменилась. Проверь актуальную цену."}, 409)
+    if s.character["credits"] < quote:
+        return ({"error": "Не хватает кредитов."}, 400)
+    s.corridor["network"]["stock"]["Земля"][key] -= 1
+    s.character["credits"] -= quote
+    season = s.corridor.get("season")
+    if season and s.corridor["day"] <= 90:
+        season["cost"] += quote
+    s.inventory.append({"id": "district_" + key, "name": item["name"],
+                        "qty": 1, "type": "misc", "stats": "", "rarity": "common"})
+    text = f"{trader['name']} · куплено: {item['name']} за {quote} ₡."
+    corridor.record(s.corridor, text)
+    return ({"success": True, "message": text, "game_state": engine.get_full_state()}, 200)
