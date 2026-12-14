@@ -13,6 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
+from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 app = Flask(
@@ -374,77 +375,21 @@ def api_delete_save():
 # ---- API: Shop & Economy ----
 @app.route("/api/shop")
 def api_shop():
-    """Get available shop items filtered by location type."""
-    tier = engine.get_player_influence_tier()["tier"]
-    items = engine.state.world_sim.get_shop_items(engine.state.current_location, tier)
-    credits = engine.state.character.get("credits", 0)
-    loc = engine.state.current_location
-    dist_data = engine.galaxy_map.get_district(
-        loc.get("planet",""), loc.get("city",""), loc.get("district",""))
-    local_factions = dist_data.get("factions", []) if dist_data else []
-    security = dist_data.get("security", "medium") if dist_data else "medium"
-    dist_type = (dist_data.get("type", "") if dist_data else "").lower()
-    place = loc.get("place", "")
+    return jsonify(shop_offer(engine))
 
-    # Location-based shop filtering
-    filtered = []
-    for item in items:
-        cat = item.get("category", "")
-        rarity = item.get("rarity", "common")
-        # Military/rare weapons only in military or low-security districts
-        if cat == "weapons" and rarity == "rare":
-            if security not in ("none", "low") and "военн" not in dist_type:
-                continue
-        # Implants only near medical/lab facilities
-        if cat == "implants" and rarity == "rare":
-            if not any(s in dist_type for s in ["лаборатор","медиц","науч","технолог"]):
-                continue
-        # Black market items only in low security
-        if item.get("price", 0) > 20000 and rarity == "rare":
-            if security in ("high", "very_high", "maximum"):
-                continue
-        filtered.append(item)
-
-    # Apply faction price modifier
-    faction_mod = FactionSystem.get_price_modifier(engine.state.faction_reputation, local_factions)
-    if faction_mod != 1.0:
-        for item in filtered:
-            item["price"] = int(item["price"] * faction_mod)
-
-    # Generate location-aware shop name
-    shop_name = "Магазин"
-    if place:
-        shop_name = place
-    elif "торгов" in dist_type or "коммерч" in dist_type:
-        shop_name = "Торговый центр"
-    elif security in ("none", "low"):
-        shop_name = "Чёрный рынок"
-    elif "военн" in dist_type:
-        shop_name = "Военторг"
-    elif "производств" in dist_type or "промышл" in dist_type:
-        shop_name = "Технолавка"
-
-    return jsonify({
-        "items": filtered,
-        "credits": credits,
-        "price_modifier": round(engine.state.world_sim.price_modifier * faction_mod, 2),
-        "faction_modifier": faction_mod,
-        "location": loc,
-        "shop_name": shop_name,
-        "security": security,
-    })
 
 @app.route("/api/shop/buy", methods=["POST"])
 def api_shop_buy():
     """Buy an item from the shop."""
     data = request.json
     item_id = data.get("item_id", "")
-    tier = engine.get_player_influence_tier()["tier"]
-    items = engine.state.world_sim.get_shop_items(engine.state.current_location, tier)
+    items = shop_offer(engine)["items"]
     item = next((i for i in items if i["id"] == item_id), None)
     if not item:
         return jsonify({"error": "Предмет не найден или недоступен"}), 404
     credits = engine.state.character.get("credits", 0)
+    if "quote" in data and data["quote"] != item["price"]:
+        return jsonify({"error": "Цена изменилась. Обнови витрину."}), 409
     if credits < item["price"]:
         return jsonify({"error": f"Недостаточно кредитов. Нужно: ₡{item['price']:,}, у вас: ₡{credits:,}"}), 400
     # Deduct credits and add to inventory
@@ -1047,7 +992,7 @@ def api_factions():
             "reputation": rep,
             "standing": FactionSystem.get_standing(rep),
         })
-    return jsonify({"factions": result})
+    return jsonify({"factions": result, **local_context(engine)})
 
 # ---- API: Quest Management ----
 @app.route("/api/quest/add", methods=["POST"])
@@ -1071,7 +1016,7 @@ def api_advance_quest():
     quest_id = data.get("quest_id", "")
     for q in engine.state.active_quests:
         if q.get("id") == quest_id:
-            if q.get("episode"):
+            if q.get("episode") or q.get("source_id"):
                 return jsonify({"error": "Эта задача изменяется действиями в эпизоде."}), 409
             engine.advance_quest(q)
             return jsonify({"quest": q})

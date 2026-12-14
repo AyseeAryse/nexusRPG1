@@ -16,6 +16,7 @@ def start(state, budget):
         state.character["credits"] = 450
     state.corridor["season"] = {
         "opening": state.character["credits"],
+        "tenure": True,
         "debt": 0,
         "income": 0,
         "cost": 0,
@@ -114,6 +115,11 @@ def rate(run, data):
     first_week = bool(set(job(run, data)["bonus"]).intersection(run["items"]))
     return (
         job(run, data)["rate"]
+        + (
+            {"home": 10, "city": 5}.get(run["role"], 0)
+            if s.get("tenure") and s["shifts"] >= 15
+            else 0
+        )
         + (10 if first_week else 0)
         + (10 if s["relation"] >= 3 else 0)
     )
@@ -468,6 +474,17 @@ def view(state, data, now, paths):
     line = f"Еда {s['food']} ₡/день · проезд {fare(s)} ₡/день · жильё {s['rent']} ₡ за 10 дней · комплект {s['parts']} ₡/месяц · школа — {s['teacher']}."
     return dict(
         summary=summary,
+        budget=dict(
+            next=next_bill,
+            debt=s["debt"],
+            earned=s["income"],
+            spent=s["cost"],
+            reserve=sum(
+                bill(s, d) for d in range(run["day"], min(LAST + 1, run["day"] + 5))
+            ),
+            wage=rate(run, data),
+            shifts=s["shifts"],
+        ),
         prices=line,
         finish=s["finish"],
         history=s["history"],

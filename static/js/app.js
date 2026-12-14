@@ -72,8 +72,9 @@ function showScreen(id) {
     const screen = document.getElementById('screen-' + id);
     if (screen) {
         screen.classList.add('active');
-        if (id === 'menu') checkAIStatus();
+        if (id === 'menu') { drawer(false); checkAIStatus(); }
         if (id === 'char-create') initCharCreation();
+        if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
     }
 }
 
@@ -156,8 +157,8 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'AI: ✗ не подключен';
-            el.className = 'ai-status error';
+            el.textContent = 'Без модели доступны «Жизнь района» и «Критическая партия».';
+            el.className = 'ai-status offline';
         }
     } catch {
         el.textContent = 'AI: ✗ сервер недоступен';
@@ -1196,6 +1197,7 @@ function updateGameUI(state) {
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
     renderCity(state.citylife);
+    renderDesk(state);
 }
 
 function renderShipmentPanel(episode) {
@@ -1418,6 +1420,7 @@ function removeTypingIndicator(id) {
 
 // ---- Side Panels — FIXED: Russian skill names ----
 function togglePanel(panel) {
+    drawer(false);
     const sp = document.getElementById('side-panel');
     if (!sp.classList.contains('hidden') && sp.dataset.current === panel) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
@@ -1685,7 +1688,7 @@ async function renderShopPanel(container) {
                         <div class="shop-item-stats">${item.stats}</div>
                     </div>
                     <span class="shop-item-price ${canBuy ? '' : 'too-expensive'}">₡${item.price.toLocaleString('ru-RU')}</span>
-                    <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}')">Купить</button>
+                    <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}', ${item.price})">Купить</button>
                 </div>`;
             });
         }
@@ -1702,11 +1705,11 @@ function filterShop(btn, category) {
     });
 }
 
-async function buyItem(itemId) {
+async function buyItem(itemId, quote) {
     try {
         const resp = await fetch('/api/shop/buy', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ item_id: itemId })
+            body: JSON.stringify({ item_id: itemId, quote })
         });
         const data = await resp.json();
         if (data.success) {
@@ -1717,12 +1720,14 @@ async function buyItem(itemId) {
             renderShopPanel(content);
         } else {
             addNarrativeMessage(`⚠ ${data.error}`, 'system');
+            if (resp.status === 409) renderShopPanel(document.getElementById('side-panel-content'));
         }
     } catch { addNarrativeMessage('⚠ Ошибка покупки', 'system'); }
 }
 
 function updateCreditsUI(credits) {
     setText('credits-text', (credits || 0).toLocaleString('ru-RU'));
+    if (gameState) renderDesk(gameState);
 }
 
 async function renderWorldPanel(container) {
@@ -1781,14 +1786,34 @@ function showWorldEvent(data) {
 
 async function renderQuestsPanel(container) {
     try {
-        const data = await (await fetch('/api/quests')).json();
-        const a = data.active || [], c = data.completed || [];
-        if (!a.length && !c.length) { container.innerHTML = '<div class="empty-state">Нет квестов</div>'; return; }
-        let html = '';
-        if (a.length) { html += '<div class="panel-section-title">АКТИВНЫЕ</div>'; a.forEach(q => { html += `<div class="quest-item"><b>${q.title || '?'}</b><br>${q.description || ''}</div>`; }); }
-        if (c.length) { html += '<div class="panel-section-title">ЗАВЕРШЁННЫЕ</div>'; c.forEach(q => { html += `<div class="quest-item completed">✓ ${q.title || '?'}</div>`; }); }
-        container.innerHTML = html;
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
+        const data = await apiFetch('/api/quests');
+        if (data._error) throw Error();
+        container.replaceChildren();
+        const add = (el,tag,text,cls) => {
+            const n = document.createElement(tag);
+            n.textContent = text;
+            if (cls) n.className=cls;
+            el.append(n);
+            return n;
+        };
+        if (!data.active?.length && !data.completed?.length) add(container,'p','Нет заданий','empty-state');
+        for (const [name,list] of [['В работе',data.active],['Завершено',data.completed]]) {
+            if (!list?.length) continue;
+            add(container,'h3',name,'panel-section-title');
+            for (const quest of list) {
+                const item = add(container,'section','','quest-item');
+                add(item,'strong',quest.title);
+                add(item,'p',quest.description);
+                if (list !== data.active) continue;
+                const step = quest.stages?.[quest.current_stage];
+                if (step) add(item,'p','Цель · ' + step);
+                if (quest.source_id && gameState?.work_order) {
+                    const jump=add(item,'button','Перейти к заявке','btn');
+                    jump.onclick=()=>{closeSidePanel();document.getElementById('today').scrollTop=0;};
+                }
+            }
+        }
+    } catch { container.textContent = 'Не удалось открыть журнал.'; }
 }
 
 // ---- MAP PANEL ----
@@ -2719,7 +2744,22 @@ async function renderFactionsPanel(container) {
     try {
         const data = await apiFetch('/api/factions');
         const factions = data.factions || [];
-        let html = '<div class="panel-section-title">⚖️ РЕПУТАЦИЯ ФРАКЦИЙ</div>';
+        const nearby = document.createElement('section');
+        nearby.className = 'local-groups';
+        const line = (tag, text) => {
+            const n = document.createElement(tag);
+            n.textContent = text;
+            nearby.append(n);
+        };
+        line('h3', 'В этом районе');
+        for (const f of data.local || []) {
+            line('strong', f.name + (f.code ? ' · ' + f.code : ''));
+            line('p', f.standing + ' · ' + (f.score > 0 ? '+' : '') + f.score);
+        }
+        if (!data.local?.length) line('p','Нет сведений о местных организациях.');
+        const percent = Math.round((data.modifier - 1) * 100);
+        line('small', percent ? 'Цены по репутации ' + (percent > 0 ? '+' : '') + percent + '%' : 'Репутация пока не меняет цены.');
+        let html = '<div class="panel-section-title">РЕПУТАЦИЯ</div>';
 
         if (factions.length === 0) {
             html += '<div class="empty-state">Пока нет данных о репутации</div>';
@@ -2744,6 +2784,7 @@ async function renderFactionsPanel(container) {
 
         html += '<div class="panel-section-title" style="margin-top:16px;font-size:0.8em;color:#666">Репутация меняется от ваших действий. Помощь фракции повышает статус, враждебные действия — понижают.</div>';
         container.innerHTML = html;
+        container.prepend(nearby);
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 

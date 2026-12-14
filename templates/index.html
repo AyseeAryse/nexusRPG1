@@ -4,9 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NEXUS RPG</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Fira+Code:wght@300;400;500&family=Noto+Sans:wght@300;400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/orbit.css">
 </head>
 <body>
     <!-- LOADING OVERLAY -->
@@ -16,9 +15,10 @@
 
     <!-- ========== BOOT SCREEN ========== -->
     <div id="screen-boot" class="screen active">
+        <div class="horizon" aria-hidden="true"></div>
         <div class="boot-container">
             <div class="boot-title glitch" data-text="NEXUS">NEXUS</div>
-            <div class="boot-subtitle">DEEP SPACE RPG ENGINE v3.87</div>
+            <div class="boot-subtitle">СОЛНЕЧНАЯ СИСТЕМА &nbsp; / &nbsp; 2387</div>
             <div class="boot-progress"><div id="boot-progress-bar" class="boot-progress-bar"></div></div>
             <div id="boot-status" class="boot-status"></div>
             <div id="boot-error" class="boot-error hidden"></div>
@@ -30,15 +30,19 @@
 
     <!-- ========== MAIN MENU ========== -->
     <div id="screen-menu" class="screen">
+        <div class="horizon" aria-hidden="true"></div>
         <div class="menu-container">
             <div class="menu-title glitch" data-text="NEXUS">NEXUS</div>
-            <div class="menu-subtitle">DEEP SPACE RPG</div>
+            <div class="menu-subtitle">ОДИНОЧНАЯ RPG &nbsp; / &nbsp; 2387</div>
+            <select class="skin" aria-label="Оформление" title="Оформление">
+                <option value="orbit">Орбита</option><option value="paper">Бумага</option><option value="pulse">Сигнал</option>
+            </select>
             <div id="menu-ai-status" class="ai-status">Проверка AI...</div>
             <div class="menu-buttons">
-                <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">НОВАЯ ИГРА</button>
-                <button class="btn btn-lg btn-block" onclick="showSaves()">ЗАГРУЗИТЬ</button>
+                <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
-                    <summary>НЬЮ-ТОКИО · ЖИЗНЬ РАЙОНА</summary>
+                    <summary>Нью-Токио · Жизнь района</summary>
                     <p>Пробная кампания · роль дополняет биографию. Кнопки работают без ИИ.</p>
                     <label for="season-mode">Режим кампании</label>
                     <select id="season-mode">
@@ -51,8 +55,8 @@
                     <button class="btn btn-block" onclick="beginNewGame('corridor/tech')">Техник · Чужая метка</button>
                     <button class="btn btn-block" onclick="beginNewGame('corridor/city')">Служащий · Одна машина</button>
                 </details>
-                <button class="btn btn-lg btn-block" id="start-critical-shipment" onclick="beginNewGame('critical_shipment')">КРИТИЧЕСКАЯ ПАРТИЯ</button>
-                <button class="btn btn-lg btn-block" onclick="showScreen('settings'); loadSettings()">НАСТРОЙКИ</button>
+                <button class="btn btn-lg btn-block" id="start-critical-shipment" onclick="beginNewGame('critical_shipment')">Критическая партия</button>
+                <button class="btn btn-lg btn-block" onclick="showScreen('settings'); loadSettings()">Настройки</button>
             </div>
         </div>
     </div>
@@ -266,44 +270,22 @@
 
     <!-- ========== GAME SCREEN ========== -->
     <div id="screen-game" class="screen">
-        <!-- Topbar -->
-        <div class="game-topbar">
-            <div class="topbar-left">
-                <span class="char-name" id="game-char-name">—</span>
-                <span class="char-class" id="game-char-class">?</span>
+        <header class="orbit-head">
+            <button class="draw-nav" aria-controls="rail" aria-expanded="false" onclick="drawer()">Разделы</button>
+            <div class="orbit-word"><i></i>NEXUS</div>
+            <div id="game-location"></div>
+            <time id="game-time"></time>
+            <select class="skin" aria-label="Оформление" title="Оформление">
+                <option value="orbit">Орбита</option><option value="paper">Бумага</option><option value="pulse">Сигнал</option>
+            </select><button class="nav-link" data-mark="0" onclick="quickSave()" title="Сохранить">Сохранить</button>
+                <button class="nav-link" data-mark="16" onclick="showScreen('menu')" title="Меню">Меню</button>
+        </header>
+        <aside id="rail">
+            <div class="profile">
+                <div id="monogram" aria-hidden="true"></div>
+                <div><strong id="game-char-name"></strong><small id="game-char-class"></small></div>
             </div>
-            <div class="topbar-center">
-                <span class="location-icon">📍</span>
-                <span id="game-location">—</span>
-                <span class="time-badge">⏱ <span id="game-time">—</span></span>
-            </div>
-            <div class="topbar-right">
-                <button class="topbar-btn" onclick="quickSave()" title="Сохранить">💾</button>
-                <button class="topbar-btn" onclick="togglePanel('character')" title="Персонаж">👤</button>
-                <button class="topbar-btn" onclick="togglePanel('inventory')" title="Инвентарь">🎒</button>
-                <button class="topbar-btn" onclick="togglePanel('implants')" title="Импланты">🧬</button>
-                <button class="topbar-btn" onclick="togglePanel('companions')" title="Компаньоны">🤝</button>
-                <button class="topbar-btn" onclick="togglePanel('ship')" title="Корабль">🚀</button>
-                <button class="topbar-btn" onclick="togglePanel('property')" title="Недвижимость">🏠</button>
-                <button class="topbar-btn" onclick="togglePanel('shop')" title="Магазин">🏪</button>
-                <button class="topbar-btn" onclick="togglePanel('map')" title="Карта">🗺</button>
-                <button class="topbar-btn" onclick="togglePanel('npcs')" title="NPC">👥</button>
-                <button class="topbar-btn" onclick="togglePanel('crafting')" title="Крафтинг">🔧</button>
-                <button class="topbar-btn" onclick="togglePanel('hacking')" title="Хакинг">💻</button>
-                <button class="topbar-btn" onclick="togglePanel('investigation')" title="Расследования">🔍</button>
-                <button class="topbar-btn" onclick="togglePanel('quests')" title="Квесты">📋</button>
-                <button class="topbar-btn" onclick="togglePanel('factions')" title="Фракции">⚖️</button>
-                <button class="topbar-btn" onclick="togglePanel('world')" title="Новости мира">📡</button>
-                <button class="topbar-btn" onclick="showScreen('menu')" title="Меню">☰</button>
-            </div>
-        </div>
-
-        <!-- News ticker -->
-        <div id="news-ticker" class="news-ticker hidden">
-            <span class="ticker-label">📡 НОВОСТИ:</span>
-            <span id="ticker-text" class="ticker-text"></span>
-        </div>
-
+            <div id="metrics">
         <!-- Stat bars -->
         <div class="stat-bars">
             <div class="stat-bar-group">
@@ -326,6 +308,39 @@
             </div>
         </div>
 
+            </div>
+            <nav aria-label="Разделы игры">
+                <div class="eyebrow">Персонаж</div>
+<button class="nav-link" data-mark="1" onclick="togglePanel('character')" title="Персонаж">Персонаж</button>
+                <button class="nav-link" data-mark="2" onclick="togglePanel('inventory')" title="Инвентарь">Инвентарь</button>
+                <button class="nav-link" data-mark="3" onclick="togglePanel('implants')" title="Импланты">Импланты</button>
+                <button class="nav-link" data-mark="4" onclick="togglePanel('companions')" title="Компаньоны">Компаньоны</button><div class="eyebrow">Окружение</div>
+<button class="nav-link" data-mark="8" onclick="togglePanel('map')" title="Карта">Карта</button>
+                <button class="nav-link" data-mark="9" onclick="togglePanel('npcs')" title="NPC">Знакомые</button>
+                <button class="nav-link" data-mark="14" onclick="togglePanel('factions')" title="Фракции">Фракции</button>
+                <button class="nav-link" data-mark="15" onclick="togglePanel('world')" title="Новости мира">Сводка</button><div class="eyebrow">Дела</div>
+<button class="nav-link" data-mark="13" onclick="togglePanel('quests')" title="Квесты">Задания</button>
+                <button class="nav-link" data-mark="7" onclick="togglePanel('shop')" title="Магазин">Магазин</button>
+                <button class="nav-link" data-mark="10" onclick="togglePanel('crafting')" title="Крафтинг">Мастерская</button>
+                <button class="nav-link" data-mark="12" onclick="togglePanel('investigation')" title="Расследования">Расследования</button><div class="eyebrow">Системы</div>
+<button class="nav-link" data-mark="5" onclick="togglePanel('ship')" title="Корабль">Корабль</button>
+                <button class="nav-link" data-mark="6" onclick="togglePanel('property')" title="Недвижимость">Недвижимость</button>
+                <button class="nav-link" data-mark="11" onclick="togglePanel('hacking')" title="Хакинг">Сеть</button>
+            </nav>
+        </aside>
+        <button id="veil" aria-label="Скрыть разделы" onclick="drawer(false)"></button>
+        <div class="reading">
+            <header class="scene-banner">
+                <div class="horizon" aria-hidden="true"></div>
+                <div class="eyebrow" id="scene-context"></div>
+                <h2 id="scene-title"></h2>
+            </header>
+        <!-- News ticker -->
+        <div id="news-ticker" class="news-ticker hidden">
+            <span class="ticker-label">📡 НОВОСТИ:</span>
+            <span id="ticker-text" class="ticker-text"></span>
+        </div>
+
         <!-- Main content -->
         <div class="game-content">
             <!-- Narrative -->
@@ -342,14 +357,6 @@
             </div>
         </div>
 
-        <details id="city-panel" class="hidden">
-            <summary id="city-title"></summary>
-            <div id="city-body"></div>
-        </details>
-        <details id="district-panel" class="hidden" open>
-            <summary id="district-heading"></summary>
-            <div id="district-body"></div>
-        </details>
         <section id="shipment-panel" class="shipment-panel hidden" aria-label="Критическая партия">
             <div class="shipment-summary" aria-live="polite">
                 <strong id="shipment-title"></strong>
@@ -363,19 +370,32 @@
             <input type="text" id="player-input" class="inp player-input"
                    placeholder="Что ты делаешь?..."
                    onkeydown="if(event.key==='Enter')sendAction()">
-            <button id="btn-send" class="btn btn-send" onclick="sendAction()">▶</button>
+            <button id="btn-send" class="btn btn-send" aria-label="Отправить" onclick="sendAction()">↑</button>
         </div>
         <div id="free-play-actions" class="quick-actions">
             <button class="quick-btn" onclick="quickAction('Подождать сутки')">Подождать сутки</button>
-            <button class="quick-btn" onclick="quickAction('Осмотреться вокруг')">👁 Осмотреться</button>
-            <button class="quick-btn" onclick="quickAction('Поговорить с ближайшим NPC')">💬 Поговорить</button>
-            <button class="quick-btn" onclick="quickAction('Исследовать окрестности')">🔍 Исследовать</button>
-            <button class="quick-btn" onclick="quickAction('Уйти в другое место')">🚶 Уйти</button>
-            <button class="quick-btn" onclick="togglePanel('shop')">🏪 Магазин</button>
-            <button class="quick-btn" onclick="openWork()">💼 Работа</button>
+            <button class="quick-btn" onclick="quickAction('Осмотреться вокруг')">Осмотреться</button>
+            <button class="quick-btn" onclick="quickAction('Поговорить с ближайшим NPC')">Поговорить</button>
+            <button class="quick-btn" onclick="quickAction('Исследовать окрестности')">Исследовать</button>
+            <button class="quick-btn" onclick="togglePanel('map')">Карта</button>
+            <button class="quick-btn" onclick="togglePanel('shop')">Магазин</button>
+            <button class="quick-btn" onclick="openWork()">Работа</button>
         </div>
+        </div>
+        <aside id="today" aria-label="Сегодня">
+            <div id="today-info"></div>
+        <details id="city-panel" class="hidden">
+            <summary id="city-title"></summary>
+            <div id="city-body"></div>
+        </details>
+        <details id="district-panel" class="hidden" open>
+            <summary id="district-heading"></summary>
+            <div id="district-body"></div>
+        </details>
+        </aside>
     </div>
 
     <script src="/static/js/app.js"></script>
+    <script src="/static/js/orbit.js"></script>
 </body>
 </html>

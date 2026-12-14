@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -528,6 +528,15 @@ class GameEngine:
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
 
+        if action.strip().startswith(engineer_job.PREFIX):
+            result = None
+            if self.state.phase == "playing" and not self.combat_engine.in_combat:
+                result = engineer_job.act(self, action.strip())
+            if not result:
+                return {"immediate": {"error": "Проверь адрес, этап, цену и срок заявки.", "game_state": self._get_client_state()}}
+            self.state.conversation_history.append({"role":"user", "content":action.strip()})
+            return {"immediate": self._finish_timed_action(action.strip(), *result)}
+
         if action.strip().startswith(citylife.PREFIX):
             result = None
             if self.state.phase == "playing" and not self.combat_engine.in_combat:
@@ -954,6 +963,13 @@ class GameEngine:
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         if loc.get("place"):
             parts.append("Текущее место · " + loc["place"])
+        order = engineer_job.view(self.state, self.streets, self._campaign_minute())
+        if order:
+            timer = order["minutes_left"]
+            parts.append(f"Заявка · {order['step']} · {order['address']}. " +
+                         ("Отсчёт начнётся после принятия." if timer is None else f"Осталось {timer} мин."))
+        elif self.state.citylife.get("dispatch"):
+            parts.append(self.state.citylife["dispatch"])
         street = self._city_view()
         if street:
             life = street["life"]
@@ -1150,18 +1166,8 @@ class GameEngine:
         result = {"type": action_type}
 
         if action_type == "buy":
-            # Get shop items for current location
-            from src.content.v4_legacy import _game_time_to_hours
-            event_mods = {}
-            for cat in ["weapons", "armor", "implants", "gadgets", "consumables"]:
-                mod = self.get_shop_price_modifier(cat)
-                if mod != 1.0:
-                    event_mods[cat] = mod
-            shop_items = self.state.world_sim.get_shop_items(
-                self.state.current_location,
-                self.get_player_influence_tier()["tier"],
-                event_mods or None
-            )
+            from src.systems.district_factions import shop_offer
+            shop_items = shop_offer(self)["items"]
             item = ShopMechanics.find_shop_item(shop_items, target)
             if item:
                 buy_result = ShopMechanics.buy_item(
@@ -1424,6 +1430,7 @@ class GameEngine:
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
         citylife.expire(self.state, now)
         continuity.advance(self.state, citylife.day_at(now))
+        engineer_job.expire(self.state, now)
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
@@ -1478,6 +1485,8 @@ class GameEngine:
             "critical_shipment": self._critical_shipment_view(),
             "corridor": self._corridor_view(),
             "citylife": self._city_view(),
+            "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
+            "dispatch": self.state.citylife.get("dispatch", ""),
         }
 
     # ========== START GAME ==========
@@ -1733,6 +1742,8 @@ class GameEngine:
                             reward_xp=q.get("reward_xp", 200), stages=q.get("stages"),
                         )
                     )
+                    if q.get("quest_id")==engineer_job.SOURCE and len(q.get("stages", []))==4:
+                        self.state.active_quests[-1]["source_id"] = engineer_job.SOURCE
                     break
 
             # 3) Universal quest (random one)

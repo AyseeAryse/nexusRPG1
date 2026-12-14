@@ -1,0 +1,133 @@
+// Same actions, saves and state for all three reading layouts.
+function drawer(show = !document.body.classList.contains('drawer')) {
+    document.body.classList.toggle('drawer',show);
+    document.querySelector('.draw-nav').setAttribute('aria-expanded',String(show));
+}
+
+function setSkin(value) {
+    const current = ['paper','orbit','pulse'].includes(value) ? value : 'orbit';
+    document.documentElement.dataset.skin = current;
+    document.querySelectorAll('.skin').forEach(select => { select.value = current; });
+    try { localStorage.setItem('nexus.layout', current); } catch {}
+}
+
+function renderDesk(state) {
+    const c = state.character, loc = state.location || {}, run = state.corridor, street = state.citylife;
+    const s = run?.season, b = s?.budget;
+    const info = document.getElementById('today-info');
+    const game = document.getElementById('screen-game');
+    game.classList.toggle('solo',!run && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
+    setText('monogram',(c.name || '?').trim().slice(0,1).toUpperCase());
+    setText('game-char-class',(c.specialization_name || c.origin_name || 'Герой') + ' · ур. ' + c.level);
+    setText('scene-context',[loc.planet,loc.city,run && 'День ' + run.day].filter(Boolean).join('   /   '));
+    setText('scene-title',loc.place?.split(' › ').pop() || loc.district || loc.city || 'История');
+    document.getElementById('game-location').title = document.getElementById('game-location').textContent;
+    info.replaceChildren();
+    function add(tag,text,css) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        if (css) node.className = css;
+        info.append(node);
+        return node;
+    }
+    add('div',run ? 'Сегодня   /   ' + run.day + (s && run.day<=90 ? ' из 90' : '') : 'Сегодня', 'eyebrow');
+    const task = street?.task || run?.neighborhood?.task;
+    const order = state.work_order;
+    if (order) {
+        add('strong',order.title + ' · ' + order.step,'order-title');
+        add('p',order.address);
+        add('p',order.minutes_left == null ? 'Четыре часа с начала диагностики.' : 'Осталось ' + order.minutes_left + ' мин');
+        if (order.move) add('button','Войти · 8 мин','order-link').onclick=()=>sendAction(order.move);
+        else if (!order.local) add('button','Открыть карту','order-link').onclick=()=>togglePanel('map');
+        else if (!order.actions.length) add('p','На этот этап уже не хватает времени.','shortfall');
+        for (const a of order.actions) {
+            add('button',a.label.replace('Заявка · ',''),'order-link').onclick=()=>sendAction(a.label);
+        }
+    } else if (state.dispatch) add('p',state.dispatch);
+    if (b && !s.finish) {
+        const balance = c.credits - b.debt - b.reserve;
+        add('strong', 'К утру  −' + b.next + ' ₡' + (b.debt ? '   ·   долг ' + b.debt + ' ₡' : ''));
+        const days = Math.min(5,91-run.day);
+        if (b.shifts >= 15) add('p','Ставка сезона · ' + b.wage + ' ₡');
+        add('p','Счета за ' + days + ' сут. по текущим ценам · ' + b.reserve + ' ₡');
+        if (balance < 0) add('p','Не хватает ' + formatNum(-balance) + ' ₡ с учётом долга.', 'shortfall');
+    }
+    if (street?.life?.case || task) {
+        const link = add('button',street?.life?.case ? 'Выбрать заказ смены  →' : task,'desk-link');
+        link.onclick = () => {
+            if (street?.life?.case) return openWork();
+            const target = document.getElementById(street?.task ? 'city-panel':'district-panel');
+            target.open=true;
+            target.scrollIntoView({block:'nearest'});
+        };
+    } else if (street?.life?.job) {
+        const btn = add('button','Мой договор  →','desk-link');
+        btn.onclick = openWork;
+    } else if (!b || s.finish) add('p',run?.role || 'Открытая игра');
+    if (s?.card) {
+        const card = add('button',s.card.title + ' · до конца дня ' + s.card.until + '  →','desk-link');
+        card.onclick = () => {
+            document.getElementById('district-panel').open=true;
+            document.querySelector('#district-body .season')?.scrollIntoView({block:'start'});
+        };
+    }
+}
+
+// A layered, deterministic vector cityscape for the cover and scene heading.
+function skyline() {
+    let drawing = '<circle cx="690" cy="148" r="107" fill="var(--sun)"/>';
+    for (let i=0;i<90;i++) {
+        drawing+='<circle cx="'+(i*173%999)+'" cy="'+(i*i*183%180)+'" r="'+(i%3?0.75:1.3)+'" fill="var(--glow)"/>';
+    }
+    drawing+='<path d="M180 175Q650 24 1110 46M180 181Q650 30 1110 52" fill="none" stroke="var(--glow)" stroke-width="0.8" opacity=".7"/>';
+    for (let row=0;row<3;row++) {
+        let x=0;
+        while (x<1010) {
+            const k = (x*353+row*239)%151;
+            const w=13+k%40;
+            const h=18+(k*23%97)+row*22+(k%13===0?78:0);
+            const y=320-h;
+            const center=x+w/2;
+            const tone=['var(--mist)','var(--towers)','var(--front)'][row];
+            drawing+='<g fill="'+tone+'"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/><rect x="'+(x+5)+'" y="'+(y-6)+'" width="'+(w*.52)+'" height="12"/></g>';
+            if (h>121) drawing+='<path d="M'+center+' '+y+'v-36" stroke="'+tone+'" stroke-width="2"/><circle cx="'+center+'" cy="'+(y-36)+'" r="2" fill="var(--sun)"/>';
+            for(let j=1; j<6; j++) {
+                if(k*j%5>1) drawing+='<path d="M'+(x+3)+' '+(y+j*9)+'h'+(w-6)+'" stroke="var(--glow)" opacity="'+(j%3?'.3':'.8')+'" stroke-width="2" stroke-dasharray="4 3"/>';
+            }
+            x+=w+(k%4);
+        }
+    }
+    drawing+='<path d="M-10 320Q560 325 1060 186" fill="none" stroke="var(--front)" stroke-width="21"/><path d="M-10 310Q560 315 1060 176" fill="none" stroke="var(--sun)" stroke-width="3"/>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" preserveAspectRatio="xMidYMax slice" focusable="false">'+drawing+'</svg>';
+}
+
+const symbols = [
+    'M4 3h12l5 5v13H3V3zm3 0v7h9V3M7 21v-7h10v7',
+    'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+    'M4 7h16v14H4zM9 7V3h6v4M4 13h16m-9 0v2h2v-2',
+    'M8 5h8v14H8zM4 8h4m8 0h4M4 16h4m8 0h4M12 2v3m0 14v3',
+    'M11 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M2 19a6 6 0 0 1 12 0m1-16a3 3 0 0 1 0 6m1 4q5 0 6 6',
+    'M3 19 12 3l9 16-9-3zM12 16V9',
+    'M3 11 12 3l9 8v10h-6v-7H9v7H3z',
+    'M3 9l2-6h14l2 6H3zm2 0v12h14V9m-9 12v-7h4v7',
+    'M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15',
+    'M12 3a9 9 0 1 1-0.01 0M12 7v10M7 12h10',
+    'M3 6h18v5H3zm2 5v10h14V11M9 6V3h6v3m-6 9h6',
+    'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',
+    'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+    'M5 3h14v18H5zm4 5h6m-6 4h6m-6 4h4',
+    'M4 21V3l6 2 5-2 5 2v10l-5-2-5 2-6-2',
+    'M3 5h18v14H3zm4 4h4v4H7zm7 0h3m-3 4h3M7 16h10',
+    'M3 6h18M3 12h18M3 18h18'
+];
+document.querySelectorAll('[data-mark]').forEach(button=>{
+    button.setAttribute('aria-label',button.title);
+    button.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+symbols[Number(button.dataset.mark)]+'"/></svg>');
+});
+const drawing = skyline();
+document.querySelectorAll('.horizon').forEach(el => {el.innerHTML = drawing;});
+document.querySelectorAll('.skin').forEach(el=>el.onchange=()=>setSkin(el.value));
+try { setSkin(localStorage.getItem('nexus.layout')); } catch { setSkin('orbit'); }
+document.addEventListener('keydown',event=>{
+    if (event.key==='Escape') { drawer(false); closeSidePanel(); }
+});
