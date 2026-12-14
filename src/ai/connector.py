@@ -72,15 +72,15 @@ class AIConnector:
         }
         return {"status": "disconnected", "backend": self.backend, "url": self.base_url, "hint": hints.get(self.backend, "")}
 
-    def list_models(self) -> List[str]:
+    def list_models(self, timeout=5) -> List[str]:
         """List available models from backend."""
         try:
             if self.backend == "ollama":
-                resp = requests.get(f"{self.base_url}/api/tags", timeout=5)
+                resp = requests.get(f"{self.base_url}/api/tags", timeout=timeout)
                 if resp.status_code == 200:
                     return [m.get("name", "?") for m in resp.json().get("models", [])]
             else:
-                resp = requests.get(f"{self.base_url}/models", timeout=5)
+                resp = requests.get(f"{self.base_url}/models", timeout=timeout)
                 if resp.status_code == 200:
                     return [m.get("id", "?") for m in resp.json().get("data", [])]
         except:
@@ -88,33 +88,33 @@ class AIConnector:
         return []
 
     def generate(self, system_prompt: str, messages: List[Dict],
-                 temperature: float = None, max_tokens: int = None) -> str:
+                 temperature: float = None, max_tokens: int = None, timeout=180) -> str:
         temp = temperature or config.AI_TEMPERATURE
         max_tok = max_tokens or config.AI_MAX_TOKENS
         try:
             if self.backend == "ollama":
-                return self._gen_ollama(system_prompt, messages, temp, max_tok)
+                return self._gen_ollama(system_prompt, messages, temp, max_tok, timeout)
             else:
                 # Both lmstudio and cloud_api use OpenAI-compatible format
-                return self._gen_openai(system_prompt, messages, temp, max_tok)
+                return self._gen_openai(system_prompt, messages, temp, max_tok, timeout)
         except requests.exceptions.ConnectionError:
             return "[ОШИБКА ПОДКЛЮЧЕНИЯ] AI-бэкенд недоступен."
         except Exception as e:
             return f"[ОШИБКА AI] {str(e)}"
 
-    def _gen_ollama(self, sp, msgs, temp, mt):
+    def _gen_ollama(self, sp, msgs, temp, mt, timeout=180):
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": sp}] + [{"role": m["role"], "content": m["content"]} for m in msgs],
             "stream": False,
             "options": {"temperature": temp, "num_predict": mt}
         }
-        resp = requests.post(f"{self.base_url}/api/chat", json=payload, timeout=180)
+        resp = requests.post(f"{self.base_url}/api/chat", json=payload, timeout=timeout)
         if resp.status_code == 200:
             return resp.json().get("message", {}).get("content", "")
         return f"[ОШИБКА OLLAMA {resp.status_code}] {resp.text[:200]}"
 
-    def _gen_openai(self, sp, msgs, temp, mt):
+    def _gen_openai(self, sp, msgs, temp, mt, timeout=180):
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": sp}] + [{"role": m["role"], "content": m["content"]} for m in msgs],
@@ -124,7 +124,7 @@ class AIConnector:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         resp = requests.post(f"{self.base_url}/chat/completions", json=payload,
-                             headers=headers, timeout=180)
+                             headers=headers, timeout=timeout)
         if resp.status_code == 200:
             choices = resp.json().get("choices", [])
             return choices[0].get("message", {}).get("content", "") if choices else "[AI вернул пустой ответ]"

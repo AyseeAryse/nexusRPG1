@@ -213,3 +213,19 @@ button:focus-visible,summary:focus-visible,select:focus-visible {outline:2px sol
 #today button[data-op] {background:var(--bg3);color:var(--cyan);border:1px solid var(--border);scroll-margin-top:68px}
 #today button[data-op]:hover,.intent-option:hover {border-color:var(--cyan)}
 .msg .intent-option {display:block;white-space:normal;text-align:left;font:14px/1.4 var(--font-body);margin-top:8px;max-width:100%;border:1px solid var(--cyan);color:var(--cyan)}
+
+/* The playtest puts decisions by the story, not under four nested panels. */
+#today.desk-focus:not(.desk-expand) > details { display:none; }
+#mvp-options { padding:.45rem 0 .8rem; }
+.mvp-choice-row { display:flex; flex-wrap:wrap; gap:.35rem; padding-top:.35rem; }
+.district-map-frame { padding:.75rem; }
+.map-legend { font-size:.78rem; line-height:1.5; opacity:.85; }
+.district-map { position:relative; width:100%; height:430px; margin-top:.6rem; }
+.district-map svg { position:absolute; inset:0; width:100%; height:100%; }
+.district-map line { stroke:#46616a; stroke-width:.35; }
+.district-map line.nearby { stroke:#73d8cc; stroke-width:.65; }
+.district-node { position:absolute; transform:translate(-50%,-50%); width:22%; text-align:center; padding:.24rem .12rem; border:1px solid #2d4d55; border-radius:5px; color:#aec6ca; background:#10252b; font:inherit; font-size:.64rem; overflow-wrap:anywhere; }
+button.district-node { border-color:#75d3c6; color:#c7fffa; cursor:pointer; }
+.district-node.here { background:#77decf; color:#10252b; font-weight:bold; }
+.district-node.locked { opacity:.55; }
+.district-node small { display:block; margin-top:.15rem; opacity:.9; }

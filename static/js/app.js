@@ -109,8 +109,10 @@ async function bootSequence() {
     }
 
     try {
+        await fetch('/api/models/auto', {method:'POST'}).catch(() => {});
         const resp = await fetch('/api/status');
         const data = await resp.json();
+        if (!resp.ok || !data.ai) throw new Error(data.error || 'Нет ответа игры');
         addBootLine(status, `[KB]  Загружено файлов: ${data.game_files}`, 'ok');
         progress += 15; bar.style.width = progress + '%';
         await sleep(300);
@@ -177,6 +179,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('lmstudio-settings').classList.toggle('hidden', r.value !== 'lmstudio');
             const cloudEl = document.getElementById('cloud-settings');
             if (cloudEl) cloudEl.classList.toggle('hidden', r.value !== 'cloud_api');
+            if (r.value !== 'cloud_api') refreshModels(r.value);
         });
     });
 });
@@ -199,18 +202,10 @@ async function refreshModels(backend) {
     if (!select) return;
     select.innerHTML = '<option value="">⏳ Сканирование...</option>';
 
-    // Save URL first
-    const urlInput = backend === 'ollama' ? 'inp-ollama-url' : 'inp-lmstudio-url';
-    const urlVal = document.getElementById(urlInput)?.value;
-    if (urlVal) {
-        await fetch('/api/settings', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ backend, [backend === 'ollama' ? 'ollama_url' : 'lmstudio_url']: urlVal })
-        });
-    }
-
     try {
-        const resp = await fetch('/api/models');
+        const urlInput = backend === 'ollama' ? 'inp-ollama-url' : 'inp-lmstudio-url';
+        const url = document.getElementById(urlInput)?.value || '';
+        const resp = await fetch('/api/models?' + new URLSearchParams({backend,url}));
         const data = await resp.json();
         select.innerHTML = '';
         if (data.models && data.models.length > 0) {
@@ -252,10 +247,11 @@ async function saveSettings() {
 
     const statusEl = document.getElementById('settings-status');
     try {
-        await fetch('/api/settings', {
+        const resp = await fetch('/api/settings', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload)
         });
+        if (!resp.ok) throw new Error((await resp.json()).error || 'Не удалось сохранить');
         statusEl.textContent = '✓ Настройки сохранены';
         statusEl.className = 'status-message ok';
     } catch (e) {
@@ -1199,6 +1195,7 @@ function updateGameUI(state) {
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
     renderCity(state.citylife);
+    document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
     renderDesk(state);
 }
 
@@ -1824,6 +1821,7 @@ async function renderMapPanel(container) {
     container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
         const data = await (await fetch('/api/map/location')).json();
+        if (data.district_graph) { container.replaceChildren(drawDistrictGraph(data.district_graph)); return; }
         let html = '';
 
         // Current location
@@ -1963,6 +1961,7 @@ async function visitPlace(place) {
     if (local?.actions.some(a => a.label === label)) return sendAction(label);
     if (local && gameState.location.place === place) return;
     if (gameState.corridor) {
+        if (gameState?.mvp) { togglePanel('map'); return; }
         addNarrativeMessage('Выбирай открытые адреса через панель района или «Улицы и жители».', 'system');
         return;
     }
@@ -2018,6 +2017,7 @@ async function renderCraftingPanel(container) {
     container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
         const data = await (await fetch('/api/crafting/recipes')).json();
+        if (data.note) { container.textContent = data.note; return; }
         const recipes = data.recipes || [];
         let html = '<div class="panel-section-title">🔧 ЧЕРТЕЖИ</div>';
 
@@ -2118,6 +2118,8 @@ async function loadAvailablePerks() {
         const data = await apiFetch('/api/perks');
         if (data._error) return;
         const avail = data.available || [];
+        section.replaceChildren();
+        if (data.note) { section.textContent = data.note; return; }
         if (avail.length === 0) return;
 
         let html = '<div class="panel-section-title">🌟 ДОСТУПНЫЕ ПЕРКИ</div>';
@@ -2806,7 +2808,7 @@ function formatDate(iso) {
 function showLoading(show) { document.getElementById('loading-overlay').classList.toggle('hidden', !show); }
 
 // ---- Init ----
-document.addEventListener('DOMContentLoaded', () => { loadSettings(); bootSequence(); });
+document.addEventListener('DOMContentLoaded', () => { bootSequence(); });
 
 function renderDistrict(d) {
     const panel = document.getElementById('district-panel');
@@ -2871,7 +2873,9 @@ function renderDistrict(d) {
 }
 
 document.getElementById('season-mode').onchange = event => {
-    document.getElementById('season-hint').hidden = event.target.value === 'corridor';
+    const hint = document.getElementById('season-hint');
+    hint.hidden = event.target.value === 'corridor';
+    hint.textContent = event.target.value === 'mvp' ? 'Одна поставка, три роли. Решения доступны без ИИ.' : 'Работа и счета на 90 дней. Деньги берутся из кошелька героя. Цены и законы пробные.';
 };
 
 function renderSeason(body, s, put) {

@@ -373,6 +373,7 @@
                    onkeydown="if(event.key==='Enter')sendAction()">
             <button id="btn-send" class="btn btn-send" aria-label="Отправить" onclick="sendAction()">↑</button>
         </div>
+        <section id="mvp-options" class="hidden" aria-label="Варианты действия"></section>
         <div id="free-play-actions" class="quick-actions">
             <button class="quick-btn" onclick="quickAction('Подождать сутки')">Подождать сутки</button>
             <button class="quick-btn" onclick="quickAction('Осмотреться вокруг')">Осмотреться</button>
@@ -385,6 +386,7 @@
         </div>
         <aside id="today" aria-label="Сегодня">
             <div id="today-info"></div>
+            <button type="button" id="extra-desk-toggle" class="desk-link hidden" aria-expanded="false">Остальные дела района</button>
             <details id="links-panel" class="hidden">
                 <summary>Биография и связи</summary>
                 <div id="links-body"></div>
@@ -397,7 +399,7 @@
             <summary id="city-title"></summary>
             <div id="city-body"></div>
         </details>
-        <details id="district-panel" class="hidden" open>
+        <details id="district-panel" class="hidden">
             <summary id="district-heading"></summary>
             <div id="district-body"></div>
         </details>

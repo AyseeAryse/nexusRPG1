@@ -9,7 +9,7 @@ if not exist ".mvp-venv\Scripts\python.exe" (
     exit /b 1
   )
   echo The first run creates a local .mvp-venv folder and downloads game dependencies.
-  echo It does not install a model.
+  echo It can use Ollama if already installed. It does not download a model.
   choice /C YN /M "Continue"
   if errorlevel 2 exit /b 0
   py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))" || goto failed
@@ -23,7 +23,7 @@ set "HOST=127.0.0.1"
 set "PORT=8080"
 set "DEBUG=false"
 echo Open http://127.0.0.1:8080/ in your browser. Close this window to stop the game.
-".mvp-venv\Scripts\python.exe" -m src.server.app || goto failed
+".mvp-venv\Scripts\python.exe" -m scripts.start_mvp || goto failed
 exit /b 0
 :failed
 echo Startup failed. Check Python 3.11 or newer and the messages above.

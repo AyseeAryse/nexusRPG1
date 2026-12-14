@@ -13,7 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import mvp, supply
+from src.systems import corridor, mvp, supply
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -109,17 +109,92 @@ def health():
 def api_status():
     ai_status = engine.ai.check_connection()
     ai_status["current_model"] = engine.ai.model  # выбранная модель
+    if ai_status.get("status") == "ok" and engine.ai.backend in ("ollama", "lmstudio"):
+        models = ai_status.get("models") or []
+        if engine.ai.model not in models:
+            ai_status.update(status="disconnected", hint=(
+                "Сервер запущен, но выбранной модели нет. Открой настройки и выбери установленную модель."
+                if models else "Сервер запущен, но не видит ни одной модели."
+            ))
     return jsonify({
         "ai": ai_status,
         "game_files": len(engine.kb.files),
         "saves": len(engine.list_saves()),
     })
 
+@app.route("/api/models/auto", methods=["POST"])
+def api_auto_model():
+    """Discover default local services without downloads or external requests."""
+    from src.ai.connector import AIConnector
+    current = engine.ai
+    defaults = {
+        "ollama": "http://127.0.0.1:11434",
+        "lmstudio": "http://127.0.0.1:1234/v1",
+    }
+    known = set(defaults.values()) | {x.replace("127.0.0.1", "localhost") for x in defaults.values()}
+    if current.backend not in defaults or current.base_url.rstrip("/") not in known:
+        return jsonify({"configured": False, "reason": "custom"})
+    for backend in (current.backend, *[x for x in defaults if x != current.backend]):
+        candidate = AIConnector()
+        candidate.backend, candidate.base_url, candidate.api_key = backend, defaults[backend], ""
+        models = [x for x in candidate.list_models(timeout=1) if x and "embed" not in x.lower()]
+        if not models:
+            continue
+        candidate.model = current.model if current.backend == backend and current.model in models else models[0]
+        engine.ai = candidate
+        config.AI_BACKEND = backend
+        if backend == "ollama":
+            config.OLLAMA_MODEL, config.OLLAMA_BASE_URL = candidate.model, candidate.base_url
+        else:
+            config.LMSTUDIO_MODEL, config.LMSTUDIO_BASE_URL = candidate.model, candidate.base_url
+        return jsonify({"configured": True, "backend": backend, "model": candidate.model})
+    return jsonify({"configured": False, "reason": "no_models"})
+
+
+@app.route("/api/mvp/options", methods=["POST"])
+def api_mvp_options():
+    """The narrator can order legal choices, not invent or execute them."""
+    view = mvp.view(engine)
+    if not view or not view["actions"]:
+        return jsonify({"options": [], "source": "game"})
+    items = view["actions"]
+    ids = list(range(len(items)))[:3]
+    source = "game"
+    # Cap the probe so an offline companion cannot block the game for a full turn.
+    if engine.ai.check_connection().get("status") == "ok":
+        try:
+            raw = engine.ai.generate(
+                system_prompt="Выбери до трёх полезных действий из списка. Ответь только JSON-массивом индексов с нуля.",
+                messages=[{"role": "user", "content": view["note"] + "\n" + json.dumps([x["title"] for x in items], ensure_ascii=False)}],
+                max_tokens=22, temperature=0.1, timeout=8,
+            )
+            order = json.loads(raw)
+            if isinstance(order, list) and order and all(type(i) is int and 0 <= i < len(items) for i in order):
+                ids = list(dict.fromkeys(order + ids))[:3]
+                source = "ai"
+        except (TypeError, ValueError):
+            pass
+    return jsonify({"options": [items[i] for i in ids], "source": source})
+
+
 @app.route("/api/models")
 def api_models():
-    """List available AI models from the current backend."""
-    models = engine.ai.list_models()
-    return jsonify({"models": models, "current": engine.ai.model, "backend": engine.ai.backend})
+    """Preview a default local backend without committing settings."""
+    backend = request.args.get("backend")
+    if backend in ("ollama", "lmstudio"):
+        from src.ai.connector import AIConnector
+        candidate = AIConnector()
+        candidate.backend = backend
+        default = config.OLLAMA_BASE_URL if backend == "ollama" else config.LMSTUDIO_BASE_URL
+        requested = request.args.get("url", "").strip()
+        # Preview is limited to the configured URL or the common local addresses.
+        local = {"http://127.0.0.1:11434", "http://localhost:11434",
+                 "http://127.0.0.1:1234/v1", "http://localhost:1234/v1"}
+        candidate.base_url = requested.rstrip("/") if requested.rstrip("/") in local else default
+        current = config.OLLAMA_MODEL if backend == "ollama" else config.LMSTUDIO_MODEL
+        return jsonify({"models": candidate.list_models(timeout=2), "current": current, "backend": backend})
+    return jsonify({"models": engine.ai.list_models(), "current": engine.ai.model, "backend": engine.ai.backend})
+
 
 @app.route("/api/settings", methods=["GET", "POST"])
 def api_settings():
@@ -745,7 +820,21 @@ def api_map_location():
     routes = engine.galaxy_map.get_routes_from(planet)
     cities = engine.galaxy_map.list_cities(planet)
 
+    district_graph = None
+    run = engine.state.corridor
+    if run and corridor.local(engine.state):
+        data = engine.kb.get_file(corridor.FILE)
+        current = corridor.position(engine.state, data)
+        moves = {dest: {"label": label, "minutes": cost} for label, cost, dest, event, _ in
+                 corridor.options(engine.state, data, engine._campaign_minute()) if dest and not event}
+        district_graph = {
+            "current": current,
+            "nodes": [{"id": key, "name": room["name"], "locked": not corridor.allowed(run, room["key"]),
+                       "move": moves.get(key)} for key, room in data["rooms"].items()],
+            "edges": list(corridor.roads(run, data)),
+        }
     return jsonify({
+        "district_graph": district_graph,
         "location": loc,
         "description": description,
         "districts": districts,
@@ -913,6 +1002,8 @@ def api_npc_generate():
 @app.route("/api/crafting/recipes")
 def api_crafting_recipes():
     """Get available crafting recipes with can-craft status."""
+    if mvp.state_for(engine.state):
+        return jsonify({"recipes": [], "materials": [], "note": "В этом плейтесте у героя нет открытых чертежей. Ремонт фильтра доступен технику через «Варианты»."})
     recipes = CraftingSystem.get_recipes()
     results = []
     for r in recipes:
@@ -929,6 +1020,8 @@ def api_crafting_recipes():
 def api_craft():
     """Attempt to craft an item."""
     data = request.json or {}
+    if mvp.state_for(engine.state):
+        return jsonify({"error": "У героя нет открытого чертежа."}), 409
     recipe_id = data.get("recipe_id", "")
     result = CraftingSystem.craft(recipe_id, engine.state.inventory, engine.state.character, engine.dice)
     return jsonify(result)
@@ -938,10 +1031,12 @@ def api_craft():
 def api_perks():
     """Get character perks and available perks."""
     owned = engine.state.character.get("perks", [])
-    available = PerkSystem.get_available_perks(engine.state.character, count=3)
+    in_playtest = bool(mvp.state_for(engine.state))
+    available = [] if in_playtest else PerkSystem.get_available_perks(engine.state.character, count=3)
     return jsonify({
         "owned": owned,
         "available": available,
+        "note": "Перки — бонусы развития. В этом плейтесте выбор новых перков отключён: сейчас последствия зависят от роли и решений." if in_playtest else "",
         "unspent_skill_points": engine.state.character.get("unspent_skill_points", 0),
     })
 
@@ -949,6 +1044,8 @@ def api_perks():
 def api_select_perk():
     """Select a perk."""
     data = request.json or {}
+    if mvp.state_for(engine.state):
+        return jsonify({"error": "Выбор перков в этом плейтесте отключён."}), 409
     perk_id = data.get("perk_id", "")
     perk = PerkSystem.apply_perk(engine.state.character, perk_id)
     if perk:

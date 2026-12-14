@@ -33,15 +33,26 @@ function renderDesk(state) {
     }
     add('div',run ? 'Сегодня   /   ' + run.day + (s && run.day<=90 ? ' из 90' : '') : 'Сегодня', 'eyebrow');
     const mvp = state.mvp;
+    const desk = document.getElementById('today');
+    desk.classList.toggle('desk-focus', Boolean(mvp));
+    const more = document.getElementById('extra-desk-toggle');
+    more.classList.toggle('hidden', !mvp);
+    more.onclick = () => more.setAttribute('aria-expanded', String(desk.classList.toggle('desk-expand')));
+    renderMvpChoices(mvp);
     if (mvp) {
-        add('strong',mvp.title,'order-title');
-        add('p',mvp.status);
-        if (mvp.source) add('p',mvp.source);
-        if (mvp.scope) add('small',mvp.scope);
-        add('p',mvp.note);
-        for (const a of mvp.actions) {
-            add('button',a.title + ' · ' + a.minutes + ' мин','order-link').onclick=()=>sendAction(a.label);
+        add('strong', mvp.title, 'order-title');
+        add('p', mvp.status);
+        add('p', mvp.note);
+        if (b) add('small', 'К утру −' + b.next + ' ₡' + (b.debt ? ' · долг ' + b.debt + ' ₡' : ''));
+        if (mvp.source) {
+            const sources = add('details', '');
+            const summary = document.createElement('summary');
+            summary.textContent = 'Источник и полномочия';
+            const fact = document.createElement('p');
+            fact.textContent = mvp.source + ' ' + mvp.scope;
+            sources.append(summary, fact);
         }
+        return;
     }
     const task = street?.task || run?.neighborhood?.task;
     const order = state.work_order;
@@ -220,3 +231,101 @@ for (const panel of sections) panel.addEventListener('toggle', () => {
     for (const other of sections) if (panel !== other) other.open = false;
     panel.scrollIntoView({block:'nearest'});
 });
+
+
+function renderMvpChoices(view) {
+    const box = document.getElementById('mvp-options');
+    box.classList.toggle('hidden', !view);
+    if (!view) { box.replaceChildren(); return; }
+    function show(options, title) {
+        box.replaceChildren();
+        const header = document.createElement('div');
+        header.className = 'eyebrow';
+        header.textContent = title;
+        box.append(header);
+        const row = document.createElement('div');
+        row.className = 'mvp-choice-row';
+        box.append(row);
+        const add = (label, click) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'quick-btn';
+            b.textContent = label;
+            b.onclick = click;
+            row.append(b);
+            return b;
+        };
+        for (const a of options) {
+            const time = a.minutes >= 60 ? Math.floor(a.minutes / 60) + ' ч' + (a.minutes % 60 ? ' ' + a.minutes % 60 + ' мин' : '') : a.minutes + ' мин';
+            add(a.title + ' · ' + time, () => sendAction(a.label));
+        }
+        add('Карта района', () => togglePanel('map'));
+        if (view.actions.length) add('Подсказка ИИ', async function event() {
+            this.disabled = true;
+            const expected = gameState?.mvp;
+            try {
+                const resp = await fetch('/api/mvp/options', {method:'POST'});
+                const data = await resp.json();
+                if (expected === gameState?.mvp) show(data.options?.length ? data.options : view.actions,
+                    data.source === 'ai' ? 'Варианты от ведущего' : 'Доступные действия · ИИ не дал подсказку');
+            } catch {
+                if (expected === gameState?.mvp) show(view.actions, 'Доступные действия · ИИ не ответил');
+            }
+        });
+    }
+    show(view.actions, 'Что можно сделать');
+}
+
+const districtPlan = {
+    flat:[.13,.10], hall:[.36,.10], yard:[.59,.10], cafe:[.84,.10],
+    archive:[.13,.34], desk:[.36,.34], stop:[.59,.34], waiting:[.84,.34],
+    bench:[.13,.59], porch:[.36,.59], school:[.59,.59], booth:[.84,.59],
+    depot:[.13,.84], gate:[.36,.84], dock:[.59,.84], stage:[.84,.84]
+};
+
+function drawDistrictGraph(graph) {
+    const frame = document.createElement('section');
+    frame.className = 'district-map-frame';
+    const title = document.createElement('div');
+    title.className = 'panel-section-title';
+    title.textContent = 'Индустриальный коридор · схема переходов';
+    const legend = document.createElement('p');
+    legend.className = 'map-legend';
+    legend.textContent = 'Бирюзовый — ты здесь. Контур — один доступный переход. Серый — дальше по маршруту.';
+    const plot = document.createElement('div');
+    plot.className = 'district-map';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 100 100');
+    svg.setAttribute('preserveAspectRatio','none');
+    svg.setAttribute('aria-hidden','true');
+    for (const [a,b] of graph.edges) {
+        if (!districtPlan[a] || !districtPlan[b]) continue;
+        const line = document.createElementNS(svg.namespaceURI,'line');
+        const [x,y] = districtPlan[a], [u,v] = districtPlan[b];
+        for (const [key, value] of Object.entries({x1:x,y1:y,x2:u,y2:v})) line.setAttribute(key,value*100);
+        if (a === graph.current || b === graph.current) line.classList.add('nearby');
+        svg.append(line);
+    }
+    plot.append(svg);
+    for (const n of graph.nodes) {
+        if (!districtPlan[n.id]) continue;
+        const [x,y] = districtPlan[n.id];
+        const node = document.createElement(n.move ? 'button' : 'span');
+        node.className = 'district-node';
+        node.style.left = x*100 + '%';
+        node.style.top = y*100 + '%';
+        node.textContent = n.name;
+        if (n.id === graph.current) { node.classList.add('here'); node.setAttribute('aria-current','location'); }
+        if (n.locked) { node.classList.add('locked'); node.title = 'Нужен доступ'; }
+        if (n.move) {
+            node.type = 'button';
+            const cost = document.createElement('small');
+            cost.textContent = n.move.minutes + ' мин';
+            node.append(cost);
+            node.onclick = () => { closeSidePanel(); sendAction(n.move.label); };
+        }
+        plot.append(node);
+    }
+    frame.append(title,legend,plot);
+    return frame;
+}
