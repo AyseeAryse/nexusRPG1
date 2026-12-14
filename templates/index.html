@@ -368,7 +368,7 @@
         <!-- Input -->
         <div class="input-bar">
             <input type="text" id="player-input" class="inp player-input"
-                   placeholder="Что ты делаешь?..."
+                   placeholder="Что ты делаешь? «Хочу…» покажет варианты"
                    onkeydown="if(event.key==='Enter')sendAction()">
             <button id="btn-send" class="btn btn-send" aria-label="Отправить" onclick="sendAction()">↑</button>
         </div>
@@ -384,6 +384,14 @@
         </div>
         <aside id="today" aria-label="Сегодня">
             <div id="today-info"></div>
+            <details id="links-panel" class="hidden">
+                <summary>Биография и связи</summary>
+                <div id="links-body"></div>
+            </details>
+            <details id="trade-panel" class="hidden">
+                <summary>Снабжение <span id="trade-badge"></span></summary>
+                <div id="trade-body"></div>
+            </details>
         <details id="city-panel" class="hidden">
             <summary id="city-title"></summary>
             <div id="city-body"></div>

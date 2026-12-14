@@ -907,10 +907,11 @@ async function sendAction(text = null) {
     const action = (text ?? input.value).trim();
     if (!action) return;
 
+    document.querySelectorAll('.intent-option').forEach(button => button.remove());
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action, 'player');
+    addNarrativeMessage(action.startsWith('Орбита · ') ? action.slice(9).replace(/ · №\d+$/, '') : action, 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
@@ -992,7 +993,8 @@ async function sendAction(text = null) {
             if (data.error || text.match(/^\[ОШИБКА/)) {
                 addErrorMessage(text);
             } else {
-                addNarrativeMessage(text, 'gm');
+                const message = addNarrativeMessage(text, 'gm');
+                if (data.proposals) offerIntent(message, data.proposals);
             }
             if (data.game_state) { gameState = data.game_state; updateGameUI(gameState); }
             handlePostActionEvents(data);
@@ -1206,7 +1208,7 @@ function renderShipmentPanel(episode) {
     const active = Boolean(episode?.actions.length && !episode.background);
     panel.classList.toggle('hidden', !episode);
     document.getElementById('free-play-actions').classList.toggle('hidden', active);
-    document.getElementById('player-input').placeholder = active ? 'Номер действия или его текст' : 'Что ты делаешь?...';
+    document.getElementById('player-input').placeholder = active ? 'Номер действия или его текст' : 'Что ты делаешь? «Хочу…» покажет варианты';
     choices.replaceChildren();
     if (!episode) return;
 
@@ -1685,7 +1687,7 @@ async function renderShopPanel(container) {
                 html += `<div class="shop-item" data-cat="${cat}">
                     <div class="shop-item-info">
                         <div class="shop-item-name rarity-${item.rarity}">${item.name}</div>
-                        <div class="shop-item-stats">${item.stats}</div>
+                        <div class="shop-item-stats">${item.stats}${item.stock == null ? "" : " · На складе " + item.stock}</div>
                     </div>
                     <span class="shop-item-price ${canBuy ? '' : 'too-expensive'}">₡${item.price.toLocaleString('ru-RU')}</span>
                     <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}', ${item.price})">Купить</button>
@@ -1715,6 +1717,7 @@ async function buyItem(itemId, quote) {
         if (data.success) {
             addNarrativeMessage(`🛒 ${data.message}`, 'system');
             if (gameState) { gameState.character.credits = data.credits; updateCreditsUI(data.credits); }
+            if (data.game_state) { gameState = data.game_state; updateGameUI(gameState); }
             // Refresh shop panel
             const content = document.getElementById('side-panel-content');
             renderShopPanel(content);
@@ -2757,6 +2760,11 @@ async function renderFactionsPanel(container) {
             line('p', f.standing + ' · ' + (f.score > 0 ? '+' : '') + f.score);
         }
         if (!data.local?.length) line('p','Нет сведений о местных организациях.');
+        if (gameState?.orbit?.groups.length) {
+            line('h3','Договор столовой');
+            for (const group of gameState.orbit.groups) line('p',group);
+            line('p',gameState.orbit.shipment);
+        }
         const percent = Math.round((data.modifier - 1) * 100);
         line('small', percent ? 'Цены по репутации ' + (percent > 0 ? '+' : '') + percent + '%' : 'Репутация пока не меняет цены.');
         let html = '<div class="panel-section-title">РЕПУТАЦИЯ</div>';

@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from . import supply
 from .game_systems import FactionSystem
 
 
@@ -99,6 +100,7 @@ def shop_offer(engine):
             continue
         filtered.append(item)
 
+    filtered = supply.offers(engine.state, filtered)
     # Apply faction price modifier
     faction_mod = local_context(engine)["modifier"]
     if faction_mod != 1.0:

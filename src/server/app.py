@@ -13,6 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
+from src.systems import supply
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -392,6 +393,7 @@ def api_shop_buy():
         return jsonify({"error": "Цена изменилась. Обнови витрину."}), 409
     if credits < item["price"]:
         return jsonify({"error": f"Недостаточно кредитов. Нужно: ₡{item['price']:,}, у вас: ₡{credits:,}"}), 400
+    supply.sale(engine.state, item)
     # Deduct credits and add to inventory
     engine.state.character["credits"] = credits - item["price"]
     engine.state.inventory.append({
@@ -401,6 +403,7 @@ def api_shop_buy():
     })
     return jsonify({
         "success": True,
+        "game_state": engine.get_full_state(),
         "message": f"Куплено: {item['name']} за ₡{item['price']:,}",
         "credits": engine.state.character["credits"],
         "item": item,

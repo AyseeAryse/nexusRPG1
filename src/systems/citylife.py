@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor, households, continuity
+from . import corridor, households, continuity, lifetimes
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -371,6 +371,7 @@ def view(state, catalog, creation, now):
             home = households.accounts(
                 state, zone, households.household_number(i, slot)
             )
+            line += " · " + lifetimes.profile(state, npc, day)
             line += " · " + households.LEVELS[home["ranks"][i // 2]]
             line += f" · {npc['personality']}, речь — {npc['speech_style']}. Доверие {npc['trust']}/5."
             line += " " + continuity.relation(npc) + "."

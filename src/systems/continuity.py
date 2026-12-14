@@ -6,7 +6,7 @@ Save compact career facts separately from the narrator's conversation window.
 
 from src.content.work_cases import CASES
 
-from . import households
+from . import households, supply
 
 DAY = 1440
 GRACE = 5
@@ -14,10 +14,12 @@ RANKS = ("стажёр", "специалист", "наставник")
 PAST = ("у нас общий дом в прошлом", "мы вместе начинали", "мы прежде работали вместе")
 
 
-def record(state, day, text):
+def record(state, day, text, event="contact"):
     mem = state.citylife
     n = day - mem.get("epoch", day) + 1
     mem["diary"] = (mem.get("diary", []) + [f"День {n} · {text}"])[-24:]
+    if state.orbit:
+        supply.remember(state, event, f"День {n} · {text}")
 
 
 def close_case(state, day, choice=None):
@@ -44,7 +46,7 @@ def close_case(state, day, choice=None):
         if season:
             season["income"] += 60
         msg += " +60 ₡."
-    record(state, day, msg)
+    record(state, day, msg, "work_choice")
     state.citylife["notice"] = msg
     return msg
 
@@ -61,7 +63,7 @@ def end_job(state, day, reason):
     msg = f"{job['address']} · {reason}. Смен за договор — {job['shifts']}."
     if job["planet"] == "Луна":
         msg += " Постоянные жители сохраняют право жить в колонии."
-    record(state, day, msg)
+    record(state, day, msg, "contract")
     state.citylife["notice"] = msg
     return msg
 
@@ -180,7 +182,18 @@ def scene(state, zone, here, present, rows, now, day, prefix):
             )
 
     if not job:
-        qualified = bool(tags or skill >= 2)
+        if supply.suspended(state, zone["key"], index):
+            out["advice"].append(
+                "Участок обанкротился. Приём новых сотрудников временно закрыт."
+            )
+            return out
+        former = state.orbit.get("bio", {})
+        returning = zone["key"] == "ind" and former.get("site") == index
+        qualified = bool(tags or skill >= 2 or returning)
+        if returning:
+            out["advice"].append(
+                "Прежний работодатель подтвердил стаж. Для нового договора поговори с сотрудником."
+            )
         reference = any(n["trust"] >= 2 and not n.get("grudge") for n in contacts)
         if (
             contacts
@@ -313,9 +326,11 @@ def act(state, zone, day, rows, option, add_xp):
             msg = f"{name} · {npc['past']}. «Теперь помню. Можешь сослаться на меня при найме»."
         elif op == "friend":
             npc["friend"] = True
+            npc["bonded"] = day
             msg = f"{name} · дружба. «Если понадобится подмена, найди меня на работе»."
         elif op == "reconcile":
             npc.pop("grudge")
+            npc["bonded"] = day
             npc["trust"] = min(5, npc["trust"] + 1)
             msg = f"{name} · дело исправлено. Ссора позади."
         elif op == "cover":
@@ -334,6 +349,6 @@ def act(state, zone, day, rows, option, add_xp):
             disposition_change=int(op != "cover"),
         )
     if milestone:
-        record(state, day, msg)
+        record(state, day, msg, "contract" if op == "hire" else op)
     mem["notice"] = msg
     return msg, option["minutes"]

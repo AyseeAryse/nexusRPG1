@@ -244,7 +244,12 @@ class KnowledgeBase:
         budget = max_tokens * 4  # rough char-to-token ratio
 
         for fname, data in self.files.items():
-            if fname in ("corridor_2387.json", "critical_shipment.json", "citylife_2387.json"):
+            if fname in (
+                "corridor_2387.json", "critical_shipment.json", "citylife_2387.json",
+                "FACTIONS_MASTER.json", "NPC_RELATIONS.json", "NPC_RELATIONS_REPUTATION_STANDARDIZED_FINAL.json",
+                "STARTING_QUESTS_COMPLETE.json", "TRADE_ROUTES_MASTER.json", "ECONOMY.json",
+                "THEME_TONE_V2_ADDITIONS.json", "DIALOGUE_INTEGRATED_WITH_LIFEPATH.json",
+            ):
                 continue  # The engine injects a role-filtered scene, never future branches.
             cat = self.file_categories.get(fname, 'OTHER')
             if cat not in relevant_cats:

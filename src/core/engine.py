@@ -26,12 +26,11 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job
-# V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit
+# V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
-from src.content.v5_legacy import (UNIQUE_NPCS, WorldEffectsManager,
-    calculate_auto_reputation, apply_reputation_changes, get_reputation_summary)
+from src.content.v5_legacy import UNIQUE_NPCS, WorldEffectsManager, apply_reputation_changes
 # V6: Hard mechanics — buy/sell, travel, property income, conversation management
 from src.systems.mechanics import (ShopMechanics, TravelSystem, PropertyIncomeManager,
     ConversationManager, detect_mechanical_action)
@@ -150,6 +149,7 @@ class GameState:
         self.critical_shipment: Optional[Dict] = None
         self.corridor: Optional[Dict] = None
         self.citylife = {}
+        self.orbit = {}
 
     def to_dict(self) -> Dict:
         return {
@@ -173,6 +173,7 @@ class GameState:
             "critical_shipment": self.critical_shipment,
             "corridor": self.corridor,
             "citylife": self.citylife,
+            "orbit": self.orbit,
             # Subsystem state — persisted since v5.0
             "_subsystems": {},  # placeholder, filled by GameEngine.save_game()
         }
@@ -183,7 +184,7 @@ class GameState:
         for k in ['id','created_at','character','current_location','game_time',
                    'active_quests','completed_quests','inventory','relationships',
                    'faction_reputation','in_combat','combat_state',
-                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife']:
+                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife','orbit']:
             if k in data:
                 setattr(s, k, data[k])
         # Older saves had planet/city/district only. Keep their city, district
@@ -481,10 +482,14 @@ class GameEngine:
 
     def _tick_world(self):
         # === WORLD SIMULATION TICK ===
-        tier = self.get_player_influence_tier()["tier"]
+        # A public feed is available regardless of the character's wallet.
+        tier = 0 if self.state.orbit else self.get_player_influence_tier()["tier"]
         self.state.world_context = self.state.world_sim.tick(
             self.state.game_time, self.state.current_location, tier
         )
+
+        if supply.local(self.state) and self.state.orbit["news"] and self.state.world_context.get("news"):
+            self.state.world_context["news"].insert(0, self.state.orbit["news"][-1])
 
         # === WORLD TICKER — major events ===
         world_events = self.world_ticker.tick(self.state)
@@ -508,6 +513,7 @@ class GameEngine:
         return world_events, triggered_consequences
 
     def _finish_timed_action(self, action, narrative, minutes, dice=None):
+        period = self.state.orbit.get("period")
         before = season.snapshot(self.state.corridor)
         self._finalize_player_action(action, {"narrative": narrative, "state_changes": {"_custom_time": minutes}})
         notice = season.receipt(self.state.corridor, before)
@@ -516,6 +522,10 @@ class GameEngine:
                 narrative = notice
             else:
                 narrative += "\n\n"+notice
+            self.state.conversation_history[-1]["content"] = narrative
+        if supply.local(self.state) and period != self.state.orbit["period"]:
+            market = self.state.orbit
+            narrative += "\n\n" + market["summary"] + " " + market["news"][-1]
             self.state.conversation_history[-1]["content"] = narrative
         self._tick_world()
         result = {"narrative": narrative, "game_state": self._get_client_state()}
@@ -527,6 +537,10 @@ class GameEngine:
         """Single source of truth for pre-AI action rules (normal and streamed)."""
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
+
+        routed = orbit.route(self, action.strip())
+        if routed is not None:
+            return {"immediate": routed}
 
         if action.strip().startswith(engineer_job.PREFIX):
             result = None
@@ -605,12 +619,6 @@ class GameEngine:
         ConversationManager.manage_history(self.state.conversation_history)
 
         world_events, triggered_consequences = self._tick_world()
-
-        # === V5: AUTO-REPUTATION — analyze action for faction impact ===
-        rep_changes = calculate_auto_reputation(action, self.state.faction_reputation)
-        if rep_changes:
-            apply_reputation_changes(self.state.faction_reputation, rep_changes)
-            self.state.world_context["rep_changes"] = get_reputation_summary(rep_changes)
 
         # === V5: WORLD EFFECTS CONTEXT — active price mods, lockdowns ===
         current_hours = _game_time_to_hours(self.state.game_time)
@@ -961,6 +969,7 @@ class GameEngine:
             parts.append("Сведения ограничены этими источниками. Слухи передавай как слухи. "
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
+        parts.extend(orbit.prompt(self, action))
         if loc.get("place"):
             parts.append("Текущее место · " + loc["place"])
         order = engineer_job.view(self.state, self.streets, self._campaign_minute())
@@ -1111,7 +1120,7 @@ class GameEngine:
 
         # ─── KB REFERENCE (conditional, reduced to 1500 chars) ───
         if kb_context:
-            parts += ["## СПРАВКА:", kb_context[:1500], ""]
+            parts += ["## СПРАВКА. Только терминология. События и права подтверждает движок.", kb_context[:1500], ""]
 
         # ─── INFLUENCE TIER (always, ~60 chars) ───
         tier_info = self.get_player_influence_tier()
@@ -1173,6 +1182,8 @@ class GameEngine:
                 buy_result = ShopMechanics.buy_item(
                     self.state.character, self.state.inventory, item
                 )
+                if buy_result.get("success"):
+                    supply.sale(self.state, item)
                 result.update(buy_result)
             else:
                 result["error"] = f"Товар «{target}» не найден в магазине"
@@ -1429,6 +1440,7 @@ class GameEngine:
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
         citylife.expire(self.state, now)
+        supply.deadline(self.state, citylife.day_at(now))
         continuity.advance(self.state, citylife.day_at(now))
         engineer_job.expire(self.state, now)
         if self.state.corridor:
@@ -1485,6 +1497,7 @@ class GameEngine:
             "critical_shipment": self._critical_shipment_view(),
             "corridor": self._corridor_view(),
             "citylife": self._city_view(),
+            "orbit": orbit.view(self),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
             "dispatch": self.state.citylife.get("dispatch", ""),
         }
@@ -1559,7 +1572,9 @@ class GameEngine:
         return result
 
     def _install_households(self):
-        households.install(self.state, self.streets, citylife.day_at(self._campaign_minute()))
+        day = citylife.day_at(self._campaign_minute())
+        households.install(self.state, self.streets, day)
+        supply.install(self, day)
 
     def _city_view(self):
         if self.state.phase != "playing" or self.critical_shipment_active():

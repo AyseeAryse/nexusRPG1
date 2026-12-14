@@ -200,3 +200,16 @@ button:focus-visible,summary:focus-visible,select:focus-visible {outline:2px sol
 #screen-game .quest-item {overflow-wrap:anywhere}
 :root[data-skin=paper] .option-card,:root[data-skin=paper] .map-location-card,:root[data-skin=paper] .quest-item {color:var(--text);background:var(--bg3)}
 :root[data-skin=paper] .boot-status .ok,:root[data-skin=paper] .boot-status .warn {color:var(--cyan)}
+
+#links-panel,#trade-panel {font:14px/1.53 var(--font-body);border-bottom:1px solid var(--border)}
+#today #links-panel>summary,#today #trade-panel>summary {font-weight:600;font-size:13px;padding:13px 18px;position:sticky;top:0;background:var(--bg2);z-index:2}
+#trade-badge {color:var(--gold);font-variant-numeric:tabular-nums}
+#links-body,#trade-body {padding:2px 18px 18px}
+#links-body strong,#trade-body strong {font-size:16px}
+#links-body small,#trade-body small {display:block;margin-bottom:10px}
+#trade-body meter {display:block;width:100%;margin:8px 0;height:12px}
+#trade-body .cargo-note {background:var(--bg3);padding:10px 12px;border-left:2px solid var(--gold);border-radius:0 6px 6px 0;margin:12px 0}
+#today .voice-note {border-top:1px solid var(--border);padding-top:12px;margin:12px 0 0}
+#today button[data-op] {background:var(--bg3);color:var(--cyan);border:1px solid var(--border);scroll-margin-top:68px}
+#today button[data-op]:hover,.intent-option:hover {border-color:var(--cyan)}
+.msg .intent-option {display:block;white-space:normal;text-align:left;font:14px/1.4 var(--font-body);margin-top:8px;max-width:100%;border:1px solid var(--cyan);color:var(--cyan)}

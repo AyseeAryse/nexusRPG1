@@ -5,6 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
+from . import lifetimes, supply
 
 DAY = 1440
 BLOCK = 5
@@ -12,7 +13,7 @@ OPEN = 18 * 60
 CLOSE = 22 * 60
 BODIES = ("Собрание жильцов", "Совет мастерских", "Служба перевозок")
 MEASURES = ("субсидия на жильё", "дополнительная смена", "общий проездной")
-BONDS = ("Родня", "Друзья детства", "Пара", "Соседи по квартире")
+BONDS = ("Родня", "Друзья детства", "Пара", "Соседи по квартире", "Близкие друзья")
 LEVELS = ("стажёр", "штатный сотрудник", "наставник")
 
 
@@ -67,7 +68,10 @@ def household_number(site, slot):
     return site % 2 * 4 + slot
 
 
-def family_address(zone, n):
+def family_address(zone, n, home=None):
+    if home and home.get("moved"):
+        street = zone["sites"][2 * (1 - n // 4)]["street"]
+        return f"{street} › Кооперативный двор › Квартира {n + 1}"
     street = zone["sites"][2 * (n // 4)]["street"]
     return f"{street} › Жилой двор {n // 4 + 1} › Квартира {n % 4 + 1}"
 
@@ -95,7 +99,11 @@ def bonus(state, zone, i):
         return 0
     local = min(30, max(0, area["firms"][i]["queue"] - 5) * 5)
     region = state.citylife.get("regions", {}).get(zone["planet"], {})
-    return local + (15 if region.get("target") == zone["key"] else 0)
+    return (
+        local
+        + supply.extra(state, zone, i)
+        + (15 if region.get("target") == zone["key"] else 0)
+    )
 
 
 def settle(area, zone, block):
@@ -134,7 +142,8 @@ def settle(area, zone, block):
         savings = h["cash"] < 0
         income = (
             sum(
-                5 * (f["wage"] + (h["ranks"][i] - 1) * 12)
+                5
+                * (f["wage"] + (h["ranks"][i] - 1) * 12 + h.get("study", [0, 0])[i] * 4)
                 for i, f in enumerate(employers)
             )
             + 100 * extra
@@ -142,6 +151,7 @@ def settle(area, zone, block):
         expenses = (
             690
             + h["rent"]
+            - h.pop("meal_credit", 0)
             + rng.randrange(6) * 20
             - 90 * (winner == 0)
             - 55 * (winner == 2)
@@ -215,6 +225,7 @@ def settle(area, zone, block):
                 h["ranks"][member] = min(2, h["ranks"][member] + 1)
             elif not ok and job["closed"] <= 3:
                 h["ranks"][member] = max(0, h["ranks"][member] - 1)
+    lifetimes.settle(area, block)
     busy = max(range(4), key=lambda i: firms[i]["queue"])
     q = firms[busy]["queue"]
     text = f"День {block * BLOCK} · {BODIES[winner]} — {MEASURES[winner]}. "
@@ -258,6 +269,10 @@ def advance(state, catalog, now, day, expire):
     target = (day - mem["epoch"]) // BLOCK
     for block in range(mem["blocks"] + 1, target + 1):
         expire(state, (mem["epoch"] + block * BLOCK) * DAY + 480)
+        stamp = mem["epoch"] + block * BLOCK
+        supply.deadline(state, stamp)
+        supply.settle(state, stamp)
+        lifetimes.drift(state, stamp)
         for zone in catalog.values():
             settle(district(state, zone), zone, block)
         regional_orders(state, catalog, block)
@@ -330,7 +345,7 @@ def household_view(state, zone, now, day, result, button, citizen):
     # A visitor may stay until the end of the evening, never indefinitely.
     current = visit_index(state, zone, now)
     for npc, n in invites:
-        addr = family_address(zone, n)
+        addr = family_address(zone, n, area["homes"][n])
         pending = " · есть новости" if area["homes"][n].get("unread") else ""
         board["homes"].append(f"{npc['name']} · {addr}" + pending)
         if current != n:
@@ -356,9 +371,9 @@ def household_view(state, zone, now, day, result, button, citizen):
         if not npc["met_count"] and now % DAY + 10 <= CLOSE:
             button(f"Представиться за ужином · {npc['name']}", "introduce", 10, member)
         result["people"].append(
-            f"{npc['name']} · {npc['role']} · {LEVELS[h['ranks'][member]]}"
+            f"{npc['name']} · {npc['role']} · {LEVELS[h['ranks'][member]]} · {lifetimes.profile(state, npc, day)}"
         )
-    result["look"] = family_address(zone, current) + " · " + BONDS[h["bond"]]
+    result["look"] = family_address(zone, current, h) + " · " + BONDS[h["bond"]]
     board["visit"] = [
         h["outlook"],
         f"За пять дней · доход {h['earnings']} ₡ · расходы {h['expenses']} ₡"
@@ -414,7 +429,7 @@ def act(state, zone, now, action, citizen):
         msg = f"Подпись принята. Инициатива «{MEASURES[who]}» получит дополнительные голоса. Итог появится на районной доске."
     elif op == "visit":
         n = next(n for npc, n in invited(state, zone) if npc["name"] == who)
-        address = family_address(zone, n)
+        address = family_address(zone, n, area["homes"][n])
         state.current_location["place"] = address
         mem["guest"] = dict(
             address=address,
@@ -424,6 +439,7 @@ def act(state, zone, now, action, citizen):
             host=who,
         )
         area["homes"][n]["unread"] = False
+        state.npc_registry.npcs[who]["bonded"] = (now + minutes - 480) // DAY
         msg = f"{who} встречает тебя у двери. {address}. В гостях можно остаться до 22:00."
     elif op == "introduce":
         n = mem["guest"]["n"]

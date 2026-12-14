@@ -8,7 +8,7 @@ function setSkin(value) {
     const current = ['paper','orbit','pulse'].includes(value) ? value : 'orbit';
     document.documentElement.dataset.skin = current;
     document.querySelectorAll('.skin').forEach(select => { select.value = current; });
-    try { localStorage.setItem('nexus.layout', current); } catch {}
+    try { localStorage.setItem('nexus.orbit.layout', current); } catch {}
 }
 
 function renderDesk(state) {
@@ -16,13 +16,14 @@ function renderDesk(state) {
     const s = run?.season, b = s?.budget;
     const info = document.getElementById('today-info');
     const game = document.getElementById('screen-game');
-    game.classList.toggle('solo',!run && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
+    game.classList.toggle('solo',!run && !state.orbit && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
     setText('monogram',(c.name || '?').trim().slice(0,1).toUpperCase());
     setText('game-char-class',(c.specialization_name || c.origin_name || 'Герой') + ' · ур. ' + c.level);
     setText('scene-context',[loc.planet,loc.city,run && 'День ' + run.day].filter(Boolean).join('   /   '));
     setText('scene-title',loc.place?.split(' › ').pop() || loc.district || loc.city || 'История');
     document.getElementById('game-location').title = document.getElementById('game-location').textContent;
     info.replaceChildren();
+    renderConnections(state);
     function add(tag,text,css) {
         const node = document.createElement(tag);
         node.textContent = text;
@@ -127,7 +128,84 @@ document.querySelectorAll('[data-mark]').forEach(button=>{
 const drawing = skyline();
 document.querySelectorAll('.horizon').forEach(el => {el.innerHTML = drawing;});
 document.querySelectorAll('.skin').forEach(el=>el.onchange=()=>setSkin(el.value));
-try { setSkin(localStorage.getItem('nexus.layout')); } catch { setSkin('orbit'); }
+try { setSkin(localStorage.getItem('nexus.orbit.layout')); } catch { setSkin('orbit'); }
 document.addEventListener('keydown',event=>{
     if (event.key==='Escape') { drawer(false); closeSidePanel(); }
+});
+
+function offerIntent(message, labels) {
+    for (const label of labels) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn intent-option';
+        button.textContent = label.replace(/^(Орбита|Город|Район) · /, '').replace(/ · №\d+$/, '');
+        button.onclick = () => sendAction(label);
+        message.append(button);
+    }
+    scrollNarrative();
+}
+
+function renderConnections(state) {
+    const v = state.orbit;
+    const links = document.getElementById('links-body');
+    const trade = document.getElementById('trade-body');
+    links.replaceChildren();
+    trade.replaceChildren();
+    for (const panel of [links, trade]) panel.parentElement.classList.toggle('hidden', !v);
+    if (!v) return;
+
+    function line(parent, tag, text, cls = '') {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        element.className = cls;
+        parent.append(element);
+        return element;
+    }
+    function actions(parent, section) {
+        for (const a of v.actions.filter(a => a.section === section)) {
+            const button = line(parent, 'button', a.title + ' · ' + a.minutes + ' мин', 'btn btn-sm');
+            button.dataset.op = a.op;
+            button.onclick = () => sendAction(a.label);
+            if (a.hint) line(parent, 'small', a.hint);
+        }
+    }
+    v.bio.forEach((text, i) => line(links, i ? 'p' : 'strong', text));
+    actions(links, 'bio');
+    if (v.history.length) {
+        const history = line(links, 'details', '');
+        line(history, 'summary', 'Что помнит герой');
+        v.history.forEach(text => line(history, 'p', text));
+    }
+    line(links, 'small', v.tone, 'voice-note');
+    setText('trade-badge', v.stock == null ? '' : ' · ' + v.stock + ' шт.');
+    line(trade,'strong',v.headline);
+    if (v.stock == null) return;
+    const bar = line(trade, 'meter', '');
+    bar.max = Math.max(v.stock, 16);
+    bar.low = 4;
+    bar.high = 10;
+    bar.optimum = bar.max;
+    bar.value = v.stock;
+    bar.setAttribute('aria-label', 'Запас рационов');
+    line(trade,'p', v.market);
+    line(trade,'p', v.shipment, 'cargo-note');
+    for (const g of v.groups) line(trade, 'p', g);
+    actions(trade, 'trade');
+    if (v.news.length) {
+        line(trade, 'h4', 'Доска объявлений');
+        [...v.news].reverse().forEach(text => line(trade, 'p', text));
+    }
+    line(trade,'small',v.longhaul);
+    const skip = state.citylife?.actions.find(a => a.op === 'skip');
+    if (skip) {
+        const btn = line(trade, 'button', 'До расчёта района · без работы', 'btn btn-sm');
+        btn.onclick = () => sendAction(skip.label);
+        line(trade,'small','Пройдут игровые дни. Счета и сроки действуют.');
+    }
+}
+const sections = ['links-panel','trade-panel','city-panel','district-panel'].map(id => document.getElementById(id));
+for (const panel of sections) panel.addEventListener('toggle', () => {
+    if (!panel.open) return;
+    for (const other of sections) if (panel !== other) other.open = false;
+    panel.scrollIntoView({block:'nearest'});
 });
