@@ -120,7 +120,7 @@ def test_token_and_typed_action_have_identical_state(game):
 
 def test_mvp_playtest_entry_and_preserves_original_modes(game):
     html = game[1].get("/").get_data(as_text=True)
-    assert 'value="mvp"' in html
+    assert 'id="start-mvp"' in html
     assert game[1].get("/static/js/orbit.js").status_code == 200
     from tests.test_corridor import begin as original
     assert original(game, "tech")["mvp"] is None

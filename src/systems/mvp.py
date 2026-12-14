@@ -201,6 +201,15 @@ def route(engine, text):
         else:
             m["arrival_day"] = 4
         msg = role["result"]
+        if role_key == "tech":
+            hours, remainder = divmod(selected["minutes"], 60)
+            duration = f"{hours} ч {remainder} мин" if remainder else f"{hours} ч"
+            msg = (
+                "В наряде смены напротив двух заявок на замену теперь стоит отметка: "
+                "«Резерв восстановлен».\n"
+                f"Груз всё равно ждём к {m['arrival_day']}-му дню.\n\n"
+                f"Время: {duration} · Выплата: +{cash} ₡."
+            )
     m["revision"] += 1
     s.corridor["revision"] += 1
     s.conversation_history.append({"role": "user", "content": verb})

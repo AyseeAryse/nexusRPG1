@@ -72,7 +72,8 @@ function showScreen(id) {
     const screen = document.getElementById('screen-' + id);
     if (screen) {
         screen.classList.add('active');
-        if (id === 'menu') { drawer(false); checkAIStatus(); }
+        if (id === 'menu') { drawer(false); closeSidePanel(); checkAIStatus(); }
+        if (id === 'mvp-start') document.getElementById('mvp-role-home')?.focus();
         if (id === 'char-create') initCharCreation();
         if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
     }
@@ -81,8 +82,10 @@ function showScreen(id) {
 function beginNewGame(episode = null) {
     const mode = document.getElementById('season-mode').value;
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
-    const roles = { 'corridor/home': 'Житель', 'corridor/city': 'Служащий', 'corridor/tech': 'Техник' };
-    setText('creation-intro', roles[episode] ? 'Нью-Токио · ' + roles[episode] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    const roles = { home:'Житель', city:'Служащий', tech:'Техник' };
+    const role = /^(?:corridor|mvp)\/(home|city|tech)$/.exec(episode || '')?.[1];
+    setText('creation-intro', role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
 }
 
@@ -122,7 +125,7 @@ async function bootSequence() {
             progress = 100;
         } else {
             addBootLine(status, `[AI]  ⚠ AI не подключен: ${data.ai.hint || data.ai.status}`, 'warn');
-            addBootLine(status, '[AI]  «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
+            addBootLine(status, '[AI]  Плейтест, «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
             progress = 90;
         }
         bar.style.width = progress + '%';
@@ -159,7 +162,7 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'Без модели доступны «Жизнь района» и «Критическая партия».';
+            el.textContent = 'Без модели доступны плейтест, «Жизнь района» и «Критическая партия».';
             el.className = 'ai-status offline';
         }
     } catch {
@@ -1004,7 +1007,8 @@ async function sendAction(text = null) {
     } finally {
         isSending = false;
         document.getElementById('btn-send').disabled = false;
-        input.focus();
+        const side = document.getElementById('side-panel');
+        if (!gameState?.mvp || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
     }
 }
 
@@ -1450,7 +1454,12 @@ function togglePanel(panel) {
     if (p) { title.textContent = p[0]; p[1](content); }
 }
 
-function closeSidePanel() { document.getElementById('side-panel').classList.add('hidden'); desktopTab('scene'); }
+function closeSidePanel() {
+    const panel = document.getElementById('side-panel');
+    panel.classList.add('hidden');
+    panel.dataset.current = '';
+    desktopTab('scene');
+}
 
 function renderCharacterPanel(container) {
     if (!gameState) return;
@@ -1837,9 +1846,13 @@ async function renderQuestsPanel(container) {
 
 // ---- MAP PANEL ----
 async function renderMapPanel(container) {
-    container.innerHTML = '<div class="empty-state">Загрузка...</div>';
+    const loading = desktopElement('div', 'Загрузка…', 'empty-state');
+    container.replaceChildren(loading);
     try {
-        const data = await (await fetch('/api/map/location')).json();
+        const response = await fetch('/api/map/location');
+        if (!response.ok) throw new Error('map unavailable');
+        const data = await response.json();
+        if (!loading.isConnected || !desktopMapIsOpen()) return;
         if (data.district_graph) { container.replaceChildren((gameState?.mvp ? drawDesktopMap : drawDistrictGraph)(data.district_graph)); return; }
         let html = '';
 
@@ -1911,7 +1924,7 @@ async function renderMapPanel(container) {
         }
 
         container.innerHTML = html;
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка загрузки карты</div>'; }
+    } catch { if (loading.isConnected && desktopMapIsOpen()) loading.textContent = 'Ошибка загрузки карты'; }
 }
 
 async function moveToDistrict(district) {
@@ -2894,7 +2907,7 @@ function renderDistrict(d) {
 document.getElementById('season-mode').onchange = event => {
     const hint = document.getElementById('season-hint');
     hint.hidden = event.target.value === 'corridor';
-    hint.textContent = event.target.value === 'mvp' ? 'Одна поставка, три роли. Решения доступны без ИИ.' : 'Работа и счета на 90 дней. Деньги берутся из кошелька героя. Цены и законы пробные.';
+    hint.textContent = 'Работа и счета на 90 дней. Деньги берутся из кошелька героя. Цены и законы пробные.';
 };
 
 function renderSeason(body, s, put) {

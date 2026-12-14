@@ -89,3 +89,7 @@ body.drawer .desktop-mvp #veil {display:block;position:fixed;inset:52px 0 0;z-in
  .desktop-mvp #desktop-location,.desktop-mvp #desktop-people {display:none!important}
  .desktop-map {grid-template-columns:100%}
 }
+.mvp-start-body { display:grid; gap:10px; }
+.mvp-start-body p { margin:0 0 4px; line-height:1.5; }
+.mvp-start-body .btn { text-align:left; white-space:normal; }
+.desktop-map-detail [role="status"]:empty { display:none; }

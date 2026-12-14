@@ -834,10 +834,15 @@ def api_map_location():
         current = corridor.position(engine.state, data)
         moves = {dest: {"label": label, "minutes": cost} for label, cost, dest, event, _ in
                  corridor.options(engine.state, data, engine._campaign_minute()) if dest and not event}
+        hints = {"home": "Только для жильцов дома.", "tech": "Нужен допуск техника.",
+                 "city": "Нужен допуск сотрудника бюро.", "visit": "Нужно разрешение на приём."}
         district_graph = {
             "current": current,
             "nodes": [{"id": key, "name": room["name"], "building": room["building"],
-                       "locked": not corridor.allowed(run, room["key"]), "move": moves.get(key)} for key, room in data["rooms"].items()],
+                       "locked": not corridor.allowed(run, room["key"]),
+                       "access_hint": hints.get(room["key"], "Для этой комнаты нужен допуск.")
+                       if not corridor.allowed(run, room["key"]) else "",
+                       "move": moves.get(key)} for key, room in data["rooms"].items()],
             "edges": list(corridor.roads(run, data)),
             "routes": {key: {"minutes": cost, "steps": path} for key, (cost, path)
                        in corridor.paths(run, data, current).items()} if current else {},

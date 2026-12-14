@@ -40,14 +40,14 @@
             </select>
             <div id="menu-ai-status" class="ai-status">Проверка AI...</div>
             <div class="menu-buttons">
-                <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-primary btn-lg btn-block" id="start-mvp" onclick="showScreen('mvp-start')">Начать плейтест · Фильтры не пришли</button>
+                <button class="btn btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
                     <summary>Нью-Токио · Жизнь района</summary>
                     <p>Пробная кампания · роль дополняет биографию. Кнопки работают без ИИ.</p>
                     <label for="season-mode">Режим кампании</label>
                     <select id="season-mode">
-                        <option value="mvp">Закрытый плейтест · Фильтры не пришли</option>
                         <option value="corridor">Свободный район · без бытовых счетов</option>
                         <option value="season450">90 дней · начать с 450 ₡</option>
                         <option value="season">90 дней · сохранить деньги героя</option>
@@ -59,6 +59,23 @@
                 </details>
                 <button class="btn btn-lg btn-block" id="start-critical-shipment" onclick="beginNewGame('critical_shipment')">Критическая партия</button>
                 <button class="btn btn-lg btn-block" onclick="showScreen('settings'); loadSettings()">Настройки</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== PLAYTEST ENTRY ========== -->
+    <div id="screen-mvp-start" class="screen">
+        <div class="panel-container">
+            <div class="panel-header">
+                <h2>ФИЛЬТРЫ НЕ ПРИШЛИ</h2>
+                <button class="btn btn-sm" onclick="showScreen('menu')">← В МЕНЮ</button>
+            </div>
+            <div class="settings-body mvp-start-body">
+                <p>Нью-Токио, 2387. Одна задержанная поставка, три точки зрения. Модель не нужна.</p>
+                <p>Выбери роль. Можно помочь району или заниматься своими делами.</p>
+                <button class="btn btn-block" id="mvp-role-home" onclick="beginNewGame('mvp/home')">Житель · Письма сестры</button>
+                <button class="btn btn-block" onclick="beginNewGame('mvp/tech')">Техник · Чужая метка</button>
+                <button class="btn btn-block" onclick="beginNewGame('mvp/city')">Служащий · Одна машина</button>
             </div>
         </div>
     </div>
@@ -135,7 +152,7 @@
         <div class="creation-container">
             <div class="panel-header">
                 <h2>СОЗДАНИЕ ПЕРСОНАЖА</h2>
-                <button class="btn btn-sm" onclick="showScreen('menu')">← МЕНЮ</button>
+                <button class="btn btn-sm" id="creation-back" onclick="showScreen(startEpisode?.startsWith('mvp/') ? 'mvp-start' : 'menu')">← МЕНЮ</button>
             </div>
 
             <!-- Step indicator -->

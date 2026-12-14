@@ -56,3 +56,42 @@ def test_local_trader_validates_site_price_stock_and_persists(game):
     assert any(x.get("id") == "district_parts" for x in client.get("/api/inventory").get_json())
     assert reload(game)["mvp"]["merchant"] == after["mvp"]["merchant"]
     assert client.post("/api/shop/sell",json={"index":0}).status_code == 403
+
+
+def test_playtest_has_its_own_entry_and_old_modes_remain(game):
+    html = game[1].get("/").get_data(as_text=True)
+    assert html.index('id="start-mvp"') < html.index('id="season-mode"')
+    assert 'id="screen-mvp-start"' in html
+    for role in ("home", "tech", "city"):
+        assert f"beginNewGame('mvp/{role}')" in html
+        assert f"beginNewGame('corridor/{role}')" in html
+    assert 'id="start-critical-shipment"' in html
+    assert 'value="corridor"' in html and 'value="season450"' in html and 'value="season"' in html
+
+
+def test_map_lock_explains_access_without_granting_route(game):
+    begin(game, "tech")
+    graph = game[1].get("/api/map/location").get_json()["district_graph"]
+    room = next(node for node in graph["nodes"] if node["id"] == "archive")
+    assert room["locked"] and "сотрудника бюро" in room["access_hint"]
+    assert room["move"] is None and "archive" not in graph["routes"]
+    assert next(node for node in graph["nodes"] if node["id"] == "bench")["access_hint"] == ""
+
+
+def test_repair_feedback_separates_two_closed_requests_from_arrival(game):
+    from src.systems import mvp
+    from tests.test_mvp import action, response
+
+    view = begin(game, "tech")
+    view = play(game, action(view, mvp.READ))
+    view = play(game, action(view, mvp.WAIT))
+    before = view["character"]["credits"]
+    ticket = action(view, mvp.ROLES["tech"]["verb"])
+    result = response(game, ticket)
+    assert "двух заявок" in result["narrative"]
+    assert "Груз всё равно ждём к 6-му дню" in result["narrative"]
+    assert "Время: 2 ч · Выплата: +45 ₡" in result["narrative"]
+    assert result["game_state"]["character"]["credits"] == before + 45
+    assert reload(game)["character"]["credits"] == before + 45
+    assert "error" in response(game, ticket)
+    assert reload(game)["character"]["credits"] == before + 45

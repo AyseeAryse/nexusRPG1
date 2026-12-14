@@ -265,7 +265,12 @@ function planRect(svg, parent, x, y, width, height, cls) {
     parent.append(rect);
 }
 
-function drawDesktopMap(graph) {
+function desktopMapIsOpen() {
+    const panel = document.getElementById('side-panel');
+    return !panel.classList.contains('hidden') && panel.dataset.current === 'map';
+}
+
+function drawDesktopMap(graph, destination = null) {
     const frame = desktopElement('section',null,'desktop-map');
     const scroll = desktopElement('div',null,'desktop-map-scroll');
     const plan = desktopElement('div',null,'desktop-plan');
@@ -303,7 +308,9 @@ function drawDesktopMap(graph) {
     svg.append(floors);
     plan.append(svg);
     const roomButtons = new Map();
+    let moving = false;
     function select(n) {
+        if (moving) return;
         const route = graph.routes?.[n.id];
         const path = [graph.current, ...(route?.steps || [])];
         const first = graph.nodes.find(k => k.id === route?.steps?.[0]);
@@ -317,7 +324,10 @@ function drawDesktopMap(graph) {
         if (matchArt(image,artEntry('locations',n.id))) detail.append(image);
         if (n.id === graph.current) { detail.append(desktopElement('p','Ты здесь.')); return; }
         if (n.locked || !route || !first?.move) {
-            detail.append(desktopElement('p',n.locked ? 'Нужен доступ' : 'Доступного маршрута сейчас нет.')); return;
+            detail.append(desktopElement('p', n.locked
+                ? n.access_hint || 'Для этой комнаты нужен допуск.'
+                : 'Доступного маршрута сейчас нет.'));
+            return;
         }
         detail.append(desktopElement('p','Весь путь · '+desktopMinutes(route.minutes)));
         if (route.steps.length > 1) {
@@ -326,8 +336,50 @@ function drawDesktopMap(graph) {
             detail.append(list);
         }
         const go = desktopElement('button',(route.steps.length === 1 ? 'Идти' : 'Следующий переход: '+first.name)+' · '+desktopMinutes(first.move.minutes),'desktop-counter');
-        go.onclick = () => { if (!isSending) { closeSidePanel(); sendAction(first.move.label); } };
-        detail.append(go);
+        go.type = 'button';
+        go.dataset.mapStep = '';
+        const status = desktopElement('p');
+        status.setAttribute('role','status');
+        go.onclick = async () => {
+            if (moving || isSending) return;
+            moving = true;
+            go.disabled = true;
+            try {
+                await sendAction(first.move.label);
+                if (!frame.isConnected || !desktopMapIsOpen()) return;
+                const reply = await fetch('/api/map/location');
+                if (!reply.ok) throw new Error('map unavailable');
+                const next = (await reply.json()).district_graph;
+                if (!frame.isConnected || !desktopMapIsOpen()) return;
+                if (!next) {
+                    detail.replaceChildren(desktopElement('p','Районная карта здесь недоступна.'));
+                    return;
+                }
+                if (next.current === graph.current) {
+                    status.textContent = 'Переход не выполнен. Маршрут обновлён.';
+                }
+                const updated = drawDesktopMap(next,n.id);
+                if (status.textContent) updated.querySelector('.desktop-map-detail [role="status"]')?.append(status.textContent);
+                const left = scroll.scrollLeft, top = scroll.scrollTop;
+                frame.replaceWith(updated);
+                const viewport = updated.querySelector('.desktop-map-scroll');
+                viewport.scrollLeft = left;
+                viewport.scrollTop = top;
+                (updated.querySelector('[data-map-step]') || updated.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
+            } catch {
+                if (!frame.isConnected || !desktopMapIsOpen()) return;
+                const retry = desktopElement('button','Обновить карту','desktop-counter');
+                retry.type = 'button';
+                retry.onclick = () => renderMapPanel(frame.parentElement);
+                status.textContent = 'Не удалось обновить маршрут. Сначала обнови карту.';
+                go.replaceWith(retry);
+                retry.focus();
+            } finally {
+                moving = false;
+                go.disabled = false;
+            }
+        };
+        detail.append(go,status);
     }
     for (const n of graph.nodes) {
         const coordinate = desktopMapPoints[n.id];
@@ -345,7 +397,7 @@ function drawDesktopMap(graph) {
     }
     scroll.append(plan);
     frame.append(hint,scroll,detail);
-    const current = graph.nodes.find(n=>n.id===graph.current);
+    const current = graph.nodes.find(n => n.id === destination) || graph.nodes.find(n => n.id === graph.current);
     if (current) select(current);
     return frame;
 }
