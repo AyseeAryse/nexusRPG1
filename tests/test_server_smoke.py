@@ -183,6 +183,7 @@ class TestServerIntegration:
             assert before["character"]["name"] == "Рин Сато"
             assert before["location"]["country"] == "Япония"
             assert client.get("/api/quests").get_json()["active"]
+            inventory_before = client.get("/api/inventory").get_json()
             before_turn_count = client.get("/api/world").get_json()["turn_count"]
 
             action = "Осматриваю рабочее место."
@@ -197,12 +198,13 @@ class TestServerIntegration:
             assert events[-1]["type"] == "done"
             assert any(event["type"] == "token" and event["data"] == narrative for event in events)
             after = events[-1]["data"]["game_state"]
-            assert after["character"]["xp"] == before["character"]["xp"] + 12
+            assert after["character"]["xp"] == before["character"]["xp"]
             assert after["time"] != before["time"]
 
             quests = client.get("/api/quests").get_json()
             inventory = client.get("/api/inventory").get_json()
-            assert any(item["name"] == "Журнал отгрузок" for item in inventory)
+            assert inventory == inventory_before
+            assert not any("[STATE]" in str(e["data"]) for e in events if e["type"] == "token")
             turn_count = client.get("/api/world").get_json()["turn_count"]
             assert turn_count == before_turn_count + 1
             saved = client.post("/api/save", json={"slot_name": "roundtrip"})

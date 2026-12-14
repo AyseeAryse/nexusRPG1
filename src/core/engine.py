@@ -20,13 +20,13 @@ from src.content.v4_legacy import (
 )
 from src.content.v3_legacy import get_all_shop_items_v3
 from src.world import WorldSimulator, NPCRegistry, SPEECH_STYLES, GalaxyMap
-from src.world.location import normalize_location, merge_location
+from src.world.location import normalize_location
 from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -532,7 +532,7 @@ class GameEngine:
             result = None
             if self.state.phase == "playing" and not self.combat_engine.in_combat:
                 result = citylife.act(self.state, self.streets, self.get_creation_data(),
-                                      self._campaign_minute(), action.strip())
+                                      self._campaign_minute(), action.strip(), self.add_xp)
             if not result:
                 return {"immediate": {"error": "Адрес, смена или договорённость изменились.", "game_state": self._get_client_state()}}
             if self.state.corridor:
@@ -656,8 +656,8 @@ class GameEngine:
             "time": dict(self.state.game_time),
             "action": action[:100], "result": parsed["narrative"][:100],
         })
-        # Use AI-determined time if available, else random
-        time_mins = parsed.get("state_changes", {}).get("_custom_time", random.randint(5, 30))
+        # Game actions supply their own duration. Plain narration takes ten minutes.
+        time_mins = parsed.get("state_changes", {}).get("_custom_time", 10)
         self._advance_time(minutes=time_mins)
 
         # === V7: PROPER XP → LEVEL UP ===
@@ -952,7 +952,18 @@ class GameEngine:
             parts.append("Сведения ограничены этими источниками. Слухи передавай как слухи. "
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
+        if loc.get("place"):
+            parts.append("Текущее место · " + loc["place"])
         street = self._city_view()
+        if street:
+            life = street["life"]
+            if life["job"] or life["diary"]:
+                parts.append("Личная память героя. Другие люди не знают её автоматически. Учитывай срок договора.")
+                parts.extend(filter(None, [life["job"], *life["diary"][-3:]]))
+            if life.get("case"):
+                parts.append(life["case"])
+            if life.get("report"):
+                parts.append(life["report"])
         if street and street["rooms"]:
             parts.extend(filter(None, [street["look"], street["task"]]))
             district = street.get("community", {})
@@ -993,7 +1004,7 @@ class GameEngine:
                 if enc: parts.append(f"⚠️ Встреча: {enc.get('text','')[:80]}")
             elif mech_result.get("error"):
                 parts.append(f"❌ {mech_result['error']}")
-            parts.append("НЕ дублируй цифры в [STATE]!")
+            parts.append("Описывай только подтверждённый результат механики.")
             parts.append("")
 
         # ─── SUBSYSTEM (conditional, ~100 chars) ───
@@ -1088,7 +1099,8 @@ class GameEngine:
 
         # ─── INFLUENCE TIER (always, ~60 chars) ───
         tier_info = self.get_player_influence_tier()
-        parts.append(f"Тир влияния: {tier_info['tier']} — {tier_info['name']}")
+        parts.append(f"Финансовая категория {tier_info['tier']}/3. Деньги сами по себе не дают полномочий. "
+                     "Учитывай роль, доверие нужных людей, местные права и доступные ресурсы.")
 
         # ─── RECENT EVENTS (conditional, ~200 chars) ───
         if self.state.session_events:
@@ -1127,21 +1139,8 @@ class GameEngine:
             "",
         ]
 
-        if self.state.corridor:
-            return "\n".join(parts)
-
-        # ─── STATE BLOCK FORMAT ───
-        parts += [
-            "## [STATE] БЛОК (после вариантов, скрыт от игрока):",
-            '[STATE]{"hp_change":0,"credits_change":0,"stress_change":0,"humanity_change":0,',
-            '"location":null,"add_items":[],"remove_items":[],',
-            '"npc_met":null,"quest_complete":null,"quest_advance":false,',
-            '"combat_started":false,"combat_ended":false,"time_minutes":15,"xp_gained":0}[/STATE]',
-            "hp_change: урон отрицат./лечение полож. | credits_change: +получил/-потратил",
-            'location: {"planet":"X","city":"Y","district":"Z"} если перешёл, null если нет',
-            'add_items: [{"name":"X","qty":1}] | remove_items: ["X"] | npc_met: "Имя" | time: 5-120мин | xp: 0-50',
-        ]
-
+        parts.append("Ведущий только описывает сцену и предлагает действия. "
+                     "Все изменения подтверждает движок. Не выдавай [STATE], награды, перемещения и пропуски времени.")
         return "\n".join(parts)
 
     def _handle_mechanical_action(self, mech: Dict) -> Dict:
@@ -1406,145 +1405,9 @@ class GameEngine:
         return None
 
     def _parse_ai_response(self, response: str) -> Dict:
-        """Parse AI response: extract narrative and apply [STATE] block changes."""
-        import json as _json
-        narrative = response
-        state_changes = {}
-
-        # Extract [STATE]...[/STATE] block
-        start_tag = "[STATE]"
-        end_tag = "[/STATE]"
-        si = response.find(start_tag)
-        ei = response.find(end_tag)
-
-        if si != -1 and ei != -1 and ei > si:
-            json_str = response[si + len(start_tag):ei].strip()
-            narrative = (response[:si] + response[ei + len(end_tag):]).strip()
-
-            try:
-                state_changes = _json.loads(json_str)
-            except _json.JSONDecodeError:
-                # Try to fix common issues
-                try:
-                    # Remove trailing commas, fix quotes
-                    fixed = json_str.replace("'", '"').rstrip(",}")
-                    if not fixed.endswith("}"): fixed += "}"
-                    state_changes = _json.loads(fixed)
-                except Exception:
-                    state_changes = {}
-
-        if self.state.corridor:
-            # In this playtest plain narration cannot grant access, time skips or rewards.
-            return {"narrative": narrative, "state_changes": {"_custom_time": 10}}
-
-        # === APPLY STATE CHANGES ===
-        char = self.state.character
-
-        # HP
-        hp_change = state_changes.get("hp_change", 0)
-        if hp_change:
-            max_hp = char.get("derived", {}).get("health_points", 50)
-            char["current_hp"] = max(0, min(max_hp, char.get("current_hp", max_hp) + hp_change))
-
-        # Credits
-        credits_change = state_changes.get("credits_change", 0)
-        if credits_change:
-            char["credits"] = max(0, char.get("credits", 0) + credits_change)
-
-        # Stress
-        stress_change = state_changes.get("stress_change", 0)
-        if stress_change:
-            PsychologySystem.apply_stress_change(char, stress_change)
-
-        # Humanity
-        humanity_change = state_changes.get("humanity_change", 0)
-        if humanity_change:
-            PsychologySystem.apply_humanity_change(char, humanity_change)
-
-        # Location change
-        new_loc = state_changes.get("location")
-        if new_loc and isinstance(new_loc, dict):
-            old_loc = dict(self.state.current_location)
-            self.state.current_location = merge_location(old_loc, new_loc)
-            # Record travel in NPC memory
-            if old_loc.get("district") != new_loc.get("district", old_loc.get("district")):
-                self.state.session_events.append({
-                    "time": dict(self.state.game_time),
-                    "action": f"travel:{old_loc.get('district','?')}→{new_loc.get('district','?')}",
-                    "result": "перемещение",
-                })
-
-        # Add items
-        for item in state_changes.get("add_items", []):
-            if isinstance(item, dict) and item.get("name"):
-                # Check if already in inventory
-                found = False
-                for inv_item in self.state.inventory:
-                    if inv_item.get("name") == item["name"]:
-                        inv_item["qty"] = inv_item.get("qty", 1) + item.get("qty", 1)
-                        found = True
-                        break
-                if not found:
-                    self.state.inventory.append({
-                        "name": item["name"],
-                        "qty": item.get("qty", 1),
-                        "category": item.get("category", "misc"),
-                    })
-
-        # Remove items
-        for item_name in state_changes.get("remove_items", []):
-            if isinstance(item_name, str):
-                self.state.inventory = [
-                    i for i in self.state.inventory
-                    if i.get("name", "").lower() != item_name.lower()
-                ]
-
-        # NPC met — register in NPC registry
-        npc_met = state_changes.get("npc_met")
-        if npc_met and isinstance(npc_met, str):
-            npc = self.state.npc_registry.get_npc(npc_met)
-            if not npc:
-                self.state.npc_registry.generate_npc(
-                    planet=self.state.current_location.get("planet", "Земля"),
-                    name=npc_met,
-                    location=self.state.current_location.get("district", ""),
-                )
-            self.state.npc_registry.record_encounter(
-                npc_met, self.state.world_sim.turn_count,
-                context=f"Встреча в {self.state.current_location.get('district', '?')}"
-            )
-
-        # Quest complete
-        quest_id = state_changes.get("quest_complete")
-        if quest_id:
-            completed = [q for q in self.state.active_quests if q.get("id") == quest_id or q.get("title") == quest_id]
-            for q in completed:
-                q["status"] = "completed"
-                self.state.completed_quests.append(q)
-            self.state.active_quests = [q for q in self.state.active_quests if q.get("status") != "completed"]
-
-        # Quest chain advance
-        if state_changes.get("quest_advance") and self.active_chain:
-            self.advance_quest_chain()
-
-        # Combat state
-        if state_changes.get("combat_started"):
-            self.state.in_combat = True
-        if state_changes.get("combat_ended"):
-            self.state.in_combat = False
-            self.state.combat_state = {}
-
-        # XP — just record, actual level-up check done by caller via process_xp_gain
-        xp = state_changes.get("xp_gained", 0)
-        if xp > 0:
-            state_changes["_xp_to_add"] = xp  # marker for caller
-
-        # Custom time advance (override default)
-        custom_time = state_changes.get("time_minutes")
-        if custom_time and isinstance(custom_time, (int, float)) and custom_time > 0:
-            state_changes["_custom_time"] = int(custom_time)
-
-        return {"narrative": narrative, "state_changes": state_changes}
+        """The narrator cannot apply arbitrary changes, even in free play."""
+        narrative = response.partition("[STATE]")[0].strip()
+        return {"narrative": narrative, "state_changes": {"_custom_time": 10}}
 
     def _advance_time(self, minutes: int = 10):
         t = self.state.game_time
@@ -1560,6 +1423,7 @@ class GameEngine:
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
         citylife.expire(self.state, now)
+        continuity.advance(self.state, citylife.day_at(now))
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)

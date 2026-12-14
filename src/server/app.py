@@ -268,13 +268,33 @@ def api_action_stream():
         nonlocal checkpoint
         try:
             tokens = []
+            # Hide legacy blocks even when the marker crosses stream chunks.
+            pending = ""
+            marker = "[STATE]"
+            hidden = False
             for token in game.ai.generate_stream(
                 system_prompt=system_prompt, messages=game.state.conversation_history[-10:],
             ):
                 if token.startswith("[ОШИБКА"):
                     raise AIResponseError("Ведущий прервал ответ. Ход отменён, его можно повторить.")
                 tokens.append(token)
-                yield event("token", token)
+                if hidden:
+                    continue
+                pending += token
+                if marker in pending:
+                    pending = pending.partition(marker)[0]
+                    hidden = True
+                cut = len(pending)
+                if not hidden:
+                    for size in range(1, len(marker)):
+                        if pending.endswith(marker[:size]):
+                            cut -= size
+                            break
+                if cut:
+                    yield event("token", pending[:cut])
+                pending = pending[cut:]
+            if pending:
+                yield event("token", pending)
 
             parsed, finalized = game.resolve_ai_turn(action, "".join(tokens))
             world = game.state.world_context
@@ -794,6 +814,8 @@ def api_map_move():
     city = data.get("city")
     planet = data.get("planet")
     place = data.get("place", "")
+    if any(v is not None and not isinstance(v, str) for v in (planet, city, district, place)):
+        return jsonify({"error": "Нужны названия из карты."}), 400
     if planet == "Церера":
         planet = "Пояс астероидов"
     if isinstance(place, str) and " › Жилой двор " in place:
@@ -804,12 +826,32 @@ def api_map_move():
 
     loc = engine.state.current_location
     previous_loc = dict(loc)
+    # Validate the whole destination before charging travel time or incrementing revision.
+    target = planet or loc.get("planet")
+    cities = engine.galaxy_map.list_cities(target)
+    destination = city or (loc.get("city") if target == loc.get("planet") else next(iter(cities), None))
+    if city and city not in cities:
+        return jsonify({"error": "Города нет на карте выбранной планеты."}), 400
+    if district and district not in {d["name"] for d in engine.galaxy_map.list_districts(target, destination)}:
+        return jsonify({"error": "Района нет в выбранном городе."}), 400
     if engine.state.corridor:
         if engine.combat_engine.in_combat or place:
             return jsonify({"error": "Сейчас нельзя войти напрямую. Выбери действие района."}), 409
         if planet and planet != loc.get("planet") and planet not in engine.galaxy_map.get_routes_from(loc.get("planet", "")):
             return jsonify({"error": "Нет маршрута."}), 400
         engine.state.corridor["revision"] += 1
+
+    if place:
+        # Free play has ordinary establishments as well as scene-controlled rooms.
+        if (target != loc["planet"] or destination != loc["city"] or
+                (district and district != loc["district"]) or
+                engine.state.phase != "playing" or engine.combat_engine.in_combat):
+            return jsonify({"error": "Сначала доберись до нужного района."}), 409
+        public = engine.galaxy_map.list_establishments(target, destination, loc["district"])
+        if not any(e["name"] == place and not e.get("room") and not e.get("citylife") for e in public):
+            return jsonify({"error": "Этого места нет в списке общедоступных заведений."}), 400
+        if loc.get("place") == place:
+            return jsonify({"error": "Персонаж уже здесь."}), 409
 
     # If moving to another planet — check routes, advance time
     if planet and planet != loc.get("planet"):
@@ -848,7 +890,7 @@ def api_map_move():
 
     # Moving within same planet
     travel_event = None
-    travel_minutes = 0
+    travel_minutes = 8 if place else 0
     if city and city != loc.get("city"):
         travel_minutes = 120
         loc["city"] = city

@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor, households
+from . import corridor, households, continuity
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -244,10 +244,12 @@ def day_at(now):
 
 
 def expire(state, now):
+    continuity.expire_case(state, day_at(now))
     task = state.citylife.get("task")
     if task and now >= task["deadline"]:
         npc = state.npc_registry.npcs[task["name"]]
         households.register_job(state, npc, False)
+        continuity.missed(state, npc, day_at(task["deadline"]))
         npc["trust"] = max(0, npc["trust"] - 1)
         notice = f"{npc['name']} · {npc['miss']}"
         state.citylife.update(task=None, notice=notice)
@@ -313,6 +315,7 @@ def view(state, catalog, creation, now):
                 f"{ref['from']} рекомендует тебя · {ref['name']} · {when}"
             )
     if not zone:
+        result["life"] = continuity.scene(state, None, None, [], rows, now, day, PREFIX)
         return result
     result["look"] = zone["look"]
     here = None
@@ -336,6 +339,7 @@ def view(state, catalog, creation, now):
                 result["look"] += " " + r["look"]
                 here = i, j, site, r, tags, rank
     if not here:
+        result["life"] = continuity.scene(state, zone, None, [], rows, now, day, PREFIX)
         households.household_view(state, zone, now, day, result, button, citizen)
         return result
     i, j, site, r, tags, rank = here
@@ -352,12 +356,14 @@ def view(state, catalog, creation, now):
         )
     # Two people in each room during the day. Each worker moves at shift change.
     # At night only one rotating duty worker remains in each building.
+    present = []
     for slot in range(4):
         if phase == 2 and slot != (day + i) % 4:
             continue
         if (slot + phase + day) % 2 != j:
             continue
         npc = citizen(state, zone, i, slot)
+        present.append(npc)
         name = npc["name"]
         line = f"{name} · {npc['role']} · {npc['appearance'][0]}"
         known = npc["met_count"] > 0
@@ -367,6 +373,9 @@ def view(state, catalog, creation, now):
             )
             line += " · " + households.LEVELS[home["ranks"][i // 2]]
             line += f" · {npc['personality']}, речь — {npc['speech_style']}. Доверие {npc['trust']}/5."
+            line += " " + continuity.relation(npc) + "."
+            if npc.get("past"):
+                line += " " + npc["past"] + "."
             if npc["notes"]:
                 line += " " + npc["notes"][-1]
         result["people"].append(line)
@@ -377,11 +386,19 @@ def view(state, catalog, creation, now):
                 10,
                 name,
             )
-        elif not task and npc["given"] != day and memory.get("paid") != day:
+        elif (
+            not npc.get("grudge")
+            and not task
+            and npc["given"] != day
+            and memory.get("paid") != day
+        ):
             target = site["rooms"][1 - j]
             button(f"Взять подработку · {name} · {target['job']}", "take", 5, name)
             if npc["trust"] >= npc["threshold"] and (rank >= 2 or tags):
                 button(f"Вместе со сменой · {name} · {target['job']}", "team", 10, name)
+    result["life"] = continuity.scene(
+        state, zone, here, present, rows, now, day, PREFIX
+    )
     households.household_view(state, zone, now, day, result, button, citizen)
     return result
 
@@ -390,13 +407,24 @@ def full_address(loc, room):
     return " › ".join([loc[f] for f in GEO] + [room["address"]])
 
 
-def act(state, catalog, creation, now, text):
+def act(state, catalog, creation, now, text, add_xp):
     current = view(state, catalog, creation, now)
     loc = state.current_location
     for entry in current["rooms"]:
         if not entry["current"] and entry["label"] == text:
             loc["place"] = entry["address"]
             return view(state, catalog, creation, now)["look"], entry["minutes"]
+    for option in current["life"]["actions"]:
+        if option["label"] == text:
+            zone = catalog.get(tuple(loc.get(f) for f in GEO))
+            return continuity.act(
+                state,
+                zone,
+                day_at(now),
+                profile(state.character, creation),
+                option,
+                add_xp,
+            )
     a = next((b for b in current["actions"] if b["label"] == text), None)
     if not a:
         return None

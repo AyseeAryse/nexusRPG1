@@ -205,7 +205,7 @@ def test_reentry_day_boundary_and_replay(game):
     after = play(game, "Отказаться от заказа")
     assert after["corridor"]["day"] == 2
     assert api.engine.state.critical_shipment["participation"] == "declined"
-    client.post("/api/map/move", json={"district": "Порт"})
+    assert client.post("/api/map/move", json={"district": "Восточная гавань"}).status_code == 200
     away = client.get("/api/state").get_json()
     assert not away["corridor"]["actions"]
     assert not away["corridor"]["scenes"]

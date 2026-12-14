@@ -91,7 +91,11 @@ def register_job(state, npc, completed):
 def bonus(state, zone, i):
     # A backlog raises the price of help. Accepted jobs retain their quoted wage.
     area = district(state, zone)
-    return min(30, max(0, area["firms"][i]["queue"] - 5) * 5) if area else 0
+    if not area:
+        return 0
+    local = min(30, max(0, area["firms"][i]["queue"] - 5) * 5)
+    region = state.citylife.get("regions", {}).get(zone["planet"], {})
+    return local + (15 if region.get("target") == zone["key"] else 0)
 
 
 def settle(area, zone, block):
@@ -220,6 +224,33 @@ def settle(area, zone, block):
     area["bulletin"] = (area["bulletin"] + [text])[-4:]
 
 
+def regional_orders(state, catalog, block):
+    """Pool five-day district votes into a public priority for each region."""
+    groups = {}
+    for geo, zone in catalog.items():
+        area = district(state, zone)
+        backlog = sum(f["queue"] for f in area["firms"])
+        groups.setdefault(zone["planet"], []).append(
+            (backlog, geo[2], zone["key"], area["measure"])
+        )
+    regions = state.citylife.setdefault("regions", {})
+    for planet, areas in groups.items():
+        worst, title, key, _ = max(areas)
+        votes = [sum(a[3] == k for a in areas) for k in range(3)]
+        winner = max(range(3), key=lambda k: (votes[k], (k + block) % 3))
+        # One funded district. A board award binds the next period only.
+        emergency = worst >= 32
+        funded = emergency or (winner == 1 and worst >= 12)
+        note = f"Сводка · {planet} · {BODIES[winner]} ({votes[winner]} из {len(areas)} районов). "
+        if funded:
+            note += (
+                "Срочная разгрузка" if emergency else "Заказ мастерских"
+            ) + f" · {title}. К сменам и новым поручениям +15 ₡ на пять суток."
+        else:
+            note += "До следующего расчёта доплат за очередь нет."
+        regions[planet] = dict(target=key if funded else None, news=note)
+
+
 def advance(state, catalog, now, day, expire):
     mem = state.citylife
     if "districts" not in mem:
@@ -229,6 +260,7 @@ def advance(state, catalog, now, day, expire):
         expire(state, (mem["epoch"] + block * BLOCK) * DAY + 480)
         for zone in catalog.values():
             settle(district(state, zone), zone, block)
+        regional_orders(state, catalog, block)
         mem["blocks"] = block
     guest = mem.get("guest")
     if guest and (
@@ -241,7 +273,7 @@ def advance(state, catalog, now, day, expire):
 
 def invited(state, zone):
     for npc in state.npc_registry.npcs.values():
-        if not npc.get("resident") or npc["trust"] < 2:
+        if not npc.get("resident") or npc["trust"] < 2 or npc.get("grudge"):
             continue
         key, i, s = npc["resident"].rsplit("-", 2)
         if key == zone["key"]:

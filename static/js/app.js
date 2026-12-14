@@ -1009,6 +1009,15 @@ async function sendAction(text = null) {
     }
 }
 
+function openWork() {
+    const panel = document.getElementById('city-panel');
+    const life = panel.querySelector('.city-life');
+    if (!life || panel.classList.contains('hidden')) return quickAction('Поискать работу или контракт');
+    panel.open = true;
+    life.open = true;
+    life.scrollIntoView({block: 'start'});
+}
+
 function quickAction(action) {
     document.getElementById('player-input').value = action;
     sendAction();
@@ -1913,7 +1922,7 @@ async function moveToPlanet(planet) {
     } catch { addNarrativeMessage('⚠ Ошибка перелёта', 'system'); }
 }
 
-function visitPlace(place) {
+async function visitPlace(place) {
     closeSidePanel();
     const room = gameState.citylife?.rooms.find(r => r.address === place);
     if (room) {
@@ -1925,7 +1934,21 @@ function visitPlace(place) {
     const local = gameState.corridor?.neighborhood;
     if (local?.actions.some(a => a.label === label)) return sendAction(label);
     if (local && gameState.location.place === place) return;
-    sendAction(`Иду в ${place}`);
+    if (gameState.corridor) {
+        addNarrativeMessage('Выбирай открытые адреса через панель района или «Улицы и жители».', 'system');
+        return;
+    }
+    try {
+        const response = await fetch('/api/map/move', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({place})
+        });
+        const data = await response.json();
+        if (!data.success) return addNarrativeMessage(data.error || 'Адрес недоступен.', 'system');
+        gameState = await fetch('/api/state').then(r => r.json());
+        updateGameUI(gameState);
+        addNarrativeMessage('Вход · ' + place + ' · 8 мин', 'system');
+    } catch { addNarrativeMessage('Не удалось обновить карту.', 'system'); }
 }
 
 // ---- NPC PANEL ----
@@ -2847,8 +2870,9 @@ function renderSeason(body, s, put) {
 function renderCity(city) {
     const panel = document.getElementById('city-panel');
     const body = document.getElementById('city-body');
+    const lifeOpen = body.querySelector('.city-life')?.open;
     body.replaceChildren();
-    panel.classList.toggle('hidden', !city || !(city.rooms.length || city.task));
+    panel.classList.toggle('hidden', !city || !(city.rooms.length || city.task || city.life?.job || city.life?.diary.length));
     if (!city) return;
     const active = city.rooms.find(room => room.current);
     setText('city-title', 'Улицы и жители · ' + (city.zone || '') + ' · ' + city.shift + (city.task ? ' · есть дело' : ''));
@@ -2882,6 +2906,39 @@ function renderCity(city) {
     if (active && !city.people.length) add('small', 'Здесь никого нет. Проверь соседнюю комнату или вернись к 08:00.');
     const isCommunity = a => ['support', 'visit', 'skip'].includes(a.op);
     city.actions.filter(a => !isCommunity(a)).forEach(a => button(a, a.label.replace('Город · ', '')));
+    const life = city.life;
+    if (life) {
+        const box = add('details', '');
+        box.className = 'city-life';
+        box.open = Boolean(lifeOpen && panel.open);
+        const shift = life.actions.find(a => a.op === 'shift');
+        const hint = life.case ? 'выбор смены' : shift ? 'смена доступна' : life.job ? 'есть договор' : 'поиск работы';
+        add('summary', 'Работа и связи · ' + hint, box);
+        if (life.job) add('strong', life.job, box);
+        if (life.case) add('p', life.case, box).className = 'city-neighbor';
+        life.advice.forEach(line => add('small', line, box));
+        for (const a of life.actions.filter(a => a.op !== 'resign')) {
+            const node = button(a, a.label.replace('Город · ', ''), box);
+            if (['hire', 'shift', 'reconcile'].includes(a.op)) node.classList.add('skill-match');
+        }
+        if (life.report) add('p', life.report, box);
+        if (life.contacts.length) {
+            const contacts = add('details', '', box);
+            add('summary', 'Личные связи · ' + life.contacts.length, contacts);
+            life.contacts.forEach(line => add('p', line, contacts));
+        }
+        if (life.diary.length) {
+            add('strong', 'Личный журнал', box);
+            life.diary.slice().reverse().forEach(line => add('small', line, box));
+        }
+        const resign = life.actions.find(a => a.op === 'resign');
+        if (resign) {
+            const exit = add('details', '', box);
+            add('summary', 'Уйти с работы', exit);
+            add('small', 'При новом найме стаж на этом месте начнётся заново.', exit);
+            button(resign, 'Подтвердить увольнение', exit);
+        }
+    }
     if (community) {
         const group = add('details', '');
         group.className = 'city-council';
@@ -2916,6 +2973,7 @@ function renderCity(city) {
         if (r.match.length) node.classList.add('skill-match');
     });
     body.scrollTop = 0;
+    if (lifeOpen && panel.open) body.querySelector('.city-life')?.scrollIntoView({block: 'start'});
 }
 
 document.getElementById('city-panel').addEventListener('toggle', event => {

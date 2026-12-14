@@ -8,7 +8,6 @@
 - Основные механики без AI
 """
 
-import pytest
 from unittest.mock import Mock, patch, MagicMock
 
 
@@ -184,19 +183,20 @@ class TestGameEngine:
         # Пресеты могут быть пустыми, но должны быть списком
         assert isinstance(presets, list)
 
-    @pytest.mark.skip(reason="Требуется мокирование KnowledgeBase для стабильности")
-    def test_create_character_from_preset(self):
-        """Создание персонажа из пресета."""
+    def test_create_character_from_preset(self, tmp_path):
+        """Load every installed lifepath in an isolated game and reset prior choices."""
         from src.core.engine import GameEngine
-        
-        engine = GameEngine()
+
+        engine = GameEngine(db_dir=str(tmp_path / "db"), saves_dir=str(tmp_path / "saves"))
         presets = engine.get_presets()
-        
-        if presets:
-            preset_id = presets[0].get('id')
-            if preset_id:
-                character = engine.create_character_from_preset(preset_id)
-                assert 'error' not in character or character.get('preset_id') == preset_id
+        assert presets
+        for preset in presets:
+            engine.state.citylife["past"] = {"0": "Старая кампания"}
+            hero = engine.create_character_from_preset(preset["id"])
+            assert hero["preset_id"] == preset["id"]
+            assert hero["origin_name"] and hero["formative_years_name"] and hero["specialization_name"]
+            assert not engine.state.citylife
+        assert "error" in engine.create_character_from_preset("missing-preset")
 
 
 class TestBalanceFunctions:

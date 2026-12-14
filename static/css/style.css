@@ -823,3 +823,8 @@ html, body {
 .home-visit {border-left:3px solid var(--cyan);}
 #city-panel .city-council summary {padding:3px 0;}
 .city-council strong {margin-top:9px;}
+
+.city-life {margin:9px 0; padding:6px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg2); overflow-wrap:anywhere;}
+#city-panel .city-life summary {padding:4px 0;}
+#city-panel .city-life strong {margin:6px 0;}
+#city-panel .city-life details {margin-top:7px; border-top:1px solid var(--border);}
