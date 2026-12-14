@@ -2,6 +2,7 @@
 Galaxy Map — navigation system for planets, cities, districts, and establishments.
 Based on WORLDBUILD.json data, expanded with travel routes and local flavor.
 """
+from copy import deepcopy
 from typing import Dict, List, Optional
 
 # ==========================================
@@ -12,7 +13,7 @@ GALAXY_MAP = {
         "type": "planet",
         "gravity": 1.0,
         "population": "12 млрд",
-        "governance": "ООН Земли",
+        "governance": "Суверенные государства и союзы",
         "vibe": "Перенаселённая, задыхающаяся. Неон и бетон. Корпоративные небоскрёбы над трущобами.",
         "cities": {
             "Нью-Токио": {
@@ -123,7 +124,7 @@ GALAXY_MAP = {
         "routes": {
             "Марс": {"time": "72-180 часов", "delta_v": "5.5 км/с", "risk": "low"},
             "Луна": {"time": "3 часа", "delta_v": "3.2 км/с", "risk": "minimal"},
-            "Церера": {"time": "200 часов", "delta_v": "9.5 км/с", "risk": "medium"},
+            "Пояс астероидов": {"time": "200 часов", "delta_v": "9.5 км/с", "risk": "medium"},
             "Ганимед": {"time": "180 часов", "delta_v": "9.0 км/с", "risk": "medium"},
         },
     },
@@ -131,13 +132,13 @@ GALAXY_MAP = {
     "Марс": {
         "type": "planet",
         "gravity": 0.38,
-        "population": "800 млн",
-        "governance": "Марсианская Республика",
+        "population": "не уточнено",
+        "governance": "Самостоятельное управление, частичное внешнее признание",
         "vibe": "Красная пыль, купола, индустриальная мощь. Военная дисциплина и стремление к независимости.",
         "cities": {
             "Новый Бостон": {
-                "population": "200 млн",
-                "description": "Столица Марса. Под куполами — город контрастов: военные базы и научные центры.",
+                "population": "не уточнено",
+                "description": "Под куполами — город контрастов: военные базы и научные центры.",
                 "districts": {
                     "Терраформные проекты": {
                         "type": "Scientific",
@@ -184,7 +185,7 @@ GALAXY_MAP = {
         },
         "routes": {
             "Земля": {"time": "72-180 часов", "delta_v": "5.5 км/с", "risk": "low"},
-            "Церера": {"time": "120 часов", "delta_v": "6.8 км/с", "risk": "medium"},
+            "Пояс астероидов": {"time": "120 часов", "delta_v": "6.8 км/с", "risk": "medium"},
             "Ганимед": {"time": "180 часов", "delta_v": "8.0 км/с", "risk": "medium"},
         },
     },
@@ -192,13 +193,13 @@ GALAXY_MAP = {
     "Луна": {
         "type": "moon",
         "gravity": 0.165,
-        "population": "150 млн",
-        "governance": "ООН Земли / Марсианская Республика (совместный контроль)",
+        "population": "около 25 тысяч постоянных жителей в южнополярной колонии",
+        "governance": "Политическая зависимость от Земли. В лунной программе пять государств",
         "vibe": "Серая пустыня снаружи, хайтек-лаборатории внутри. Шпионы и учёные.",
         "cities": {
             "Армстронг-Сити": {
-                "population": "60 млн",
-                "description": "Главный город Луны. Секретные лаборатории, корпоративные центры.",
+                "population": "не уточнено",
+                "description": "Архивная локация. Лаборатории и корпоративные центры.",
                 "districts": {
                     "Лаборатории Alpha": {
                         "type": "Research",
@@ -382,8 +383,30 @@ GALAXY_MAP = {
 class GalaxyMap:
     """Navigation and location system."""
 
-    def __init__(self):
-        self.map = GALAXY_MAP
+    def __init__(self, outposts=None):
+        self.map = deepcopy(GALAXY_MAP)
+        if not outposts:
+            return
+        # Arrival follows list order. Only the playtest replaces the old lunar city.
+        for key, room in outposts.items():
+            cities = self.map[room["planet"]]["cities"]
+            city = cities.setdefault(room["city"], {
+                "description": "Поселение из пробной карты 2387 года.", "districts": {},
+            })
+            district = city["districts"].setdefault(room["district"], {
+                "type": "Community", "security": "Средний", "income": "Средний",
+                "factions": [], "description": room["look"], "establishments": [],
+            })
+            district["establishments"].append({
+                "name": " › ".join(room[x] for x in ("street", "building", "name")),
+                "services": ["Посещение"], "type": "public", "room": key,
+            })
+        cities = self.map["Луна"]["cities"]
+        self.map["Луна"]["cities"] = {k: v for k, v in cities.items() if k != "Армстронг-Сити"}
+        districts = self.map["Марс"]["cities"]["Новый Бостон"]["districts"]
+        self.map["Марс"]["cities"]["Новый Бостон"]["districts"] = {
+            "Окружное кольцо": districts["Окружное кольцо"], **districts
+        }
 
     def get_planet(self, planet_name: str) -> Optional[Dict]:
         return self.map.get(planet_name)
@@ -452,6 +475,7 @@ class GalaxyMap:
         parts = []
         if planet_data:
             parts.append(f"ПЛАНЕТА: {planet} — {planet_data['vibe']}")
+            parts.append(planet_data["governance"])
             parts.append(f"Гравитация: {planet_data['gravity']}g, население: {planet_data['population']}")
         if city_data:
             parts.append(f"ГОРОД: {city} — {city_data.get('description', '')}")

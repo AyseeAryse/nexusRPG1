@@ -1,0 +1,62 @@
+[
+  {
+    "days": 15,
+    "homes": 320,
+    "median": 232,
+    "debt": 0,
+    "solved": 227,
+    "delayed": 93,
+    "decisions": 120,
+    "projects": 320
+  },
+  {
+    "days": 30,
+    "homes": 320,
+    "median": 292,
+    "debt": 4,
+    "solved": 233,
+    "delayed": 87,
+    "decisions": 240,
+    "projects": 640
+  },
+  {
+    "days": 90,
+    "homes": 320,
+    "median": 337,
+    "debt": 7,
+    "solved": 239,
+    "delayed": 81,
+    "decisions": 720,
+    "projects": 1920
+  },
+  {
+    "days": 360,
+    "homes": 320,
+    "median": 298,
+    "debt": 6,
+    "solved": 225,
+    "delayed": 95,
+    "decisions": 2880,
+    "projects": 7680
+  },
+  {
+    "days": 1080,
+    "homes": 320,
+    "median": 306,
+    "debt": 11,
+    "solved": 226,
+    "delayed": 94,
+    "decisions": 8640,
+    "projects": 23040
+  },
+  {
+    "days": 3600,
+    "homes": 320,
+    "median": 373,
+    "debt": 12,
+    "solved": 245,
+    "delayed": 75,
+    "decisions": 28800,
+    "projects": 76800
+  }
+]

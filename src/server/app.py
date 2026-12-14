@@ -5,13 +5,15 @@ import json
 import os
 import random
 from pathlib import Path
-from flask import Flask, render_template, request, jsonify, Response, stream_with_context
-from src.core.engine import GameEngine
+from threading import Lock
+from flask import Flask, render_template, request, jsonify, Response, g
+from src.core.engine import AIResponseError, GameEngine
 from src.world.location import normalize_location, merge_location
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
+from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 app = Flask(
@@ -45,6 +47,45 @@ def handle_405(e):
     return jsonify({"error": f"Метод {request.method} не разрешён для {request.path}"}), 405
 
 engine: GameEngine = None
+game_lock = Lock()
+
+
+@app.before_request
+def lock_game():
+    if request.path.startswith("/api/"):
+        if not game_lock.acquire(blocking=False):
+            return jsonify({"error": "Предыдущий ход ещё обрабатывается. Повтори запрос чуть позже."}), 409
+        g.game_locked = True
+
+
+@app.after_request
+def keep_lock_for_stream(response):
+    # The request context ends before the response body is sent.
+    if not response.is_streamed or not g.pop("game_locked", False):
+        return response
+    held = True
+
+    def release():
+        nonlocal held
+        if held:
+            held = False
+            game_lock.release()
+
+    def finish(iterator):
+        try:
+            yield from iterator
+        finally:
+            release()
+
+    response.response = finish(response.response)
+    response.call_on_close(release)
+    return response
+
+
+@app.teardown_request
+def unlock_game(_error):
+    if g.pop("game_locked", False):
+        game_lock.release()
 
 def init_engine():
     global engine
@@ -133,100 +174,166 @@ def api_creation_data():
 
 @app.route("/api/character/create", methods=["POST"])
 def api_create_character():
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Данные персонажа должны быть объектом JSON."}), 400
     preset_id = data.get("preset_id")
     if preset_id and preset_id != "custom":
         result = engine.create_character_from_preset(preset_id)
     else:
         result = engine.create_custom_character(data)
+    if "error" in result:
+        return jsonify(result), 400
     engine.state.phase = "character_creation"
     return jsonify(result)
 
 @app.route("/api/game/start", methods=["POST"])
 def api_start_game():
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Данные новой игры должны быть объектом JSON."}), 400
     name = data.get("name", "Путник")
-    result = engine.start_game(name)
+    if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "Укажи имя персонажа."}), 400
+    result = engine.start_game(name.strip(), episode=data.get("episode"))
+    if "error" in result:
+        return jsonify(result), 400
     return jsonify(result)
 
 # ---- API: Gameplay ----
+def _requested_action():
+    data = request.get_json(silent=True)
+    action = data.get("action") if isinstance(data, dict) else None
+    return action if isinstance(action, str) and action.strip() else None
+
+
+def _outdated_episode_turn():
+    revision = request.get_json().get("corridor_revision")
+    if revision is not None and (not engine.state.corridor or revision != engine.state.corridor["revision"]):
+        return True
+    expected = request.get_json().get("episode_stage")
+    if expected is None:
+        return False
+    progress = engine.state.critical_shipment
+    if not progress or progress["stage"] != expected:
+        return True
+    if "opened_minute" in progress:
+        view = engine._critical_shipment_view()
+        return not view or _requested_action().strip() not in view["actions"] or engine.combat_engine.in_combat
+    return False
+
+
 @app.route("/api/action", methods=["POST"])
 def api_action():
-    data = request.json
-    action = data.get("action", "")
+    action = _requested_action()
     if not action:
         return jsonify({"error": "Действие не указано"}), 400
+    if _outdated_episode_turn():
+        return jsonify({"error": "Состояние эпизода уже изменилось.", "game_state": engine.get_full_state()}), 409
     result = engine.process_player_action(action)
     return jsonify(result)
 
 @app.route("/api/action/stream", methods=["POST"])
 def api_action_stream():
-    data = request.json
-    action = data.get("action", "")
+    action = _requested_action()
     if not action:
         return jsonify({"error": "Действие не указано"}), 400
+    if _outdated_episode_turn():
+        return jsonify({"error": "Состояние эпизода уже изменилось.", "game_state": engine.get_full_state()}), 409
 
-    prepared = engine._prepare_player_action(action)
-    if "immediate" in prepared:
-        return jsonify(prepared["immediate"])
-    dice_result = prepared["mechanical_result"]
-    mech_action_result = prepared["mech_action_result"]
-    subsystem_result = prepared["subsystem_result"]
-    income_result = prepared["income_result"]
+    game = engine
+    checkpoint = game.capture_turn()
 
-    # === BUILD SYSTEM PROMPT WITH ALL CONTEXT ===
-    system_prompt = engine._build_system_prompt(action, dice_result, mech_action_result, subsystem_result)
+    def rollback():
+        nonlocal checkpoint
+        if checkpoint is not None:
+            game.restore_turn(checkpoint)
+            checkpoint = None
+
+    try:
+        prepared = game._prepare_player_action(action)
+        if "immediate" in prepared:
+            return jsonify(prepared["immediate"])
+        dice = prepared["mechanical_result"]
+        mechanical = prepared["mech_action_result"]
+        subsystem = prepared["subsystem_result"]
+        system_prompt = game._build_system_prompt(action, dice, mechanical, subsystem)
+    except Exception:
+        rollback()
+        raise
+
+    def event(kind, data):
+        return f"data: {json.dumps({'type': kind, 'data': data}, ensure_ascii=False)}\n\n"
 
     def generate():
-        full_response = []
+        nonlocal checkpoint
+        try:
+            tokens = []
+            # Hide legacy blocks even when the marker crosses stream chunks.
+            pending = ""
+            marker = "[STATE]"
+            hidden = False
+            for token in game.ai.generate_stream(
+                system_prompt=system_prompt, messages=game.state.conversation_history[-10:],
+            ):
+                if token.startswith("[ОШИБКА"):
+                    raise AIResponseError("Ведущий прервал ответ. Ход отменён, его можно повторить.")
+                tokens.append(token)
+                if hidden:
+                    continue
+                pending += token
+                if marker in pending:
+                    pending = pending.partition(marker)[0]
+                    hidden = True
+                cut = len(pending)
+                if not hidden:
+                    for size in range(1, len(marker)):
+                        if pending.endswith(marker[:size]):
+                            cut -= size
+                            break
+                if cut:
+                    yield event("token", pending[:cut])
+                pending = pending[cut:]
+            if pending:
+                yield event("token", pending)
 
-        # Send pre-AI events to UI
-        if dice_result:
-            yield f"data: {json.dumps({'type': 'dice', 'data': dice_result}, ensure_ascii=False)}\n\n"
-        if mech_action_result:
-            yield f"data: {json.dumps({'type': 'mechanical', 'data': mech_action_result}, ensure_ascii=False)}\n\n"
-        if subsystem_result:
-            yield f"data: {json.dumps({'type': 'subsystem', 'data': subsystem_result}, ensure_ascii=False)}\n\n"
+            parsed, finalized = game.resolve_ai_turn(action, "".join(tokens))
+            world = game.state.world_context
+            effects = [("dice", dice), ("mechanical", mechanical), ("subsystem", subsystem)]
+            if world.get("news") or world.get("rumors") or world.get("economic_event"):
+                effects.append(("world_event", world))
+            messages = [event(kind, data) for kind, data in effects if data]
+            messages.append(event("done", {
+                "game_state": game.get_full_state(),
+                "state_changes": parsed.get("state_changes", {}),
+                "defeat": finalized["defeat"],
+                "level_up": finalized["level_up"],
+                "rep_changes": world.get("rep_changes", ""),
+                "new_quest": world.get("new_quest"),
+                "chain_offer": world.get("chain_offer"),
+                "mechanical_action": mechanical,
+                "subsystem": subsystem,
+                "property_income": prepared["income_result"],
+            }))
+            checkpoint = None
+            yield from messages
+        except AIResponseError as exc:
+            rollback()
+            yield event("error", {"error": str(exc)})
+        except Exception:
+            rollback()
+            logging.exception("Failed to complete a streamed game turn")
+            yield event("error", {"error": "Не удалось завершить ход. Его можно повторить."})
+        finally:
+            rollback()
 
-        wc = engine.state.world_context
-        if wc.get("news") or wc.get("rumors") or wc.get("economic_event"):
-            yield f"data: {json.dumps({'type': 'world_event', 'data': wc}, ensure_ascii=False)}\n\n"
-
-        # Stream AI response
-        for token in engine.ai.generate_stream(
-            system_prompt=system_prompt,
-            messages=engine.state.conversation_history[-10:],
-        ):
-            full_response.append(token)
-            yield f"data: {json.dumps({'type': 'token', 'data': token}, ensure_ascii=False)}\n\n"
-
-        # Parse the same AI response format; apply time/XP/defeat in GameEngine.
-        raw_response = "".join(full_response)
-        parsed = engine._parse_ai_response(raw_response)
-        finalized = engine._finalize_player_action(action, parsed)
-        level_up_info = finalized["level_up"]
-        defeat_result = finalized["defeat"]
-
-        # === Send final state with ALL info ===
-        done_data = {
-            "game_state": engine._get_client_state(),
-            "state_changes": parsed.get("state_changes", {}),
-            "defeat": defeat_result,
-            "level_up": level_up_info,
-            "rep_changes": engine.state.world_context.get("rep_changes", ""),
-            "new_quest": engine.state.world_context.get("new_quest"),
-            "chain_offer": engine.state.world_context.get("chain_offer"),
-            "mechanical_action": mech_action_result,
-            "subsystem": subsystem_result,
-            "property_income": income_result,
-        }
-        yield f"data: {json.dumps({'type': 'done', 'data': done_data}, ensure_ascii=False)}\n\n"
-
-    return Response(
-        stream_with_context(generate()),
+    response = Response(
+        generate(),
         mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+    response.call_on_close(rollback)
+    return response
 
 @app.route("/api/state")
 def api_state():
@@ -268,77 +375,21 @@ def api_delete_save():
 # ---- API: Shop & Economy ----
 @app.route("/api/shop")
 def api_shop():
-    """Get available shop items filtered by location type."""
-    tier = engine.get_player_influence_tier()["tier"]
-    items = engine.state.world_sim.get_shop_items(engine.state.current_location, tier)
-    credits = engine.state.character.get("credits", 0)
-    loc = engine.state.current_location
-    dist_data = engine.galaxy_map.get_district(
-        loc.get("planet",""), loc.get("city",""), loc.get("district",""))
-    local_factions = dist_data.get("factions", []) if dist_data else []
-    security = dist_data.get("security", "medium") if dist_data else "medium"
-    dist_type = (dist_data.get("type", "") if dist_data else "").lower()
-    place = loc.get("place", "")
+    return jsonify(shop_offer(engine))
 
-    # Location-based shop filtering
-    filtered = []
-    for item in items:
-        cat = item.get("category", "")
-        rarity = item.get("rarity", "common")
-        # Military/rare weapons only in military or low-security districts
-        if cat == "weapons" and rarity == "rare":
-            if security not in ("none", "low") and "военн" not in dist_type:
-                continue
-        # Implants only near medical/lab facilities
-        if cat == "implants" and rarity == "rare":
-            if not any(s in dist_type for s in ["лаборатор","медиц","науч","технолог"]):
-                continue
-        # Black market items only in low security
-        if item.get("price", 0) > 20000 and rarity == "rare":
-            if security in ("high", "very_high", "maximum"):
-                continue
-        filtered.append(item)
-
-    # Apply faction price modifier
-    faction_mod = FactionSystem.get_price_modifier(engine.state.faction_reputation, local_factions)
-    if faction_mod != 1.0:
-        for item in filtered:
-            item["price"] = int(item["price"] * faction_mod)
-
-    # Generate location-aware shop name
-    shop_name = "Магазин"
-    if place:
-        shop_name = place
-    elif "торгов" in dist_type or "коммерч" in dist_type:
-        shop_name = "Торговый центр"
-    elif security in ("none", "low"):
-        shop_name = "Чёрный рынок"
-    elif "военн" in dist_type:
-        shop_name = "Военторг"
-    elif "производств" in dist_type or "промышл" in dist_type:
-        shop_name = "Технолавка"
-
-    return jsonify({
-        "items": filtered,
-        "credits": credits,
-        "price_modifier": round(engine.state.world_sim.price_modifier * faction_mod, 2),
-        "faction_modifier": faction_mod,
-        "location": loc,
-        "shop_name": shop_name,
-        "security": security,
-    })
 
 @app.route("/api/shop/buy", methods=["POST"])
 def api_shop_buy():
     """Buy an item from the shop."""
     data = request.json
     item_id = data.get("item_id", "")
-    tier = engine.get_player_influence_tier()["tier"]
-    items = engine.state.world_sim.get_shop_items(engine.state.current_location, tier)
+    items = shop_offer(engine)["items"]
     item = next((i for i in items if i["id"] == item_id), None)
     if not item:
         return jsonify({"error": "Предмет не найден или недоступен"}), 404
     credits = engine.state.character.get("credits", 0)
+    if "quote" in data and data["quote"] != item["price"]:
+        return jsonify({"error": "Цена изменилась. Обнови витрину."}), 409
     if credits < item["price"]:
         return jsonify({"error": f"Недостаточно кредитов. Нужно: ₡{item['price']:,}, у вас: ₡{credits:,}"}), 400
     # Deduct credits and add to inventory
@@ -700,14 +751,52 @@ def api_map_location():
 @app.route("/api/map/move", methods=["POST"])
 def api_map_move():
     """Move to a new district, city, or place."""
+    episode = engine.state.critical_shipment
+    if episode and "opened_minute" not in episode and episode["stage"] != "arrived":
+        return jsonify({"error": "В эпизоде перемещение определяется выбором в сцене."}), 409
     data = request.json or {}
     district = data.get("district")
     city = data.get("city")
     planet = data.get("planet")
     place = data.get("place", "")
+    if any(v is not None and not isinstance(v, str) for v in (planet, city, district, place)):
+        return jsonify({"error": "Нужны названия из карты."}), 400
+    if planet == "Церера":
+        planet = "Пояс астероидов"
+    if isinstance(place, str) and " › Жилой двор " in place:
+        return jsonify({"error": "В гости можно прийти по приглашению."}), 409
+    if place and any(place == room["address"] for zone in getattr(engine, "streets", {}).values()
+                     for site in zone["sites"] for room in site["rooms"]):
+        return jsonify({"error": "Используй действие входа в помещение."}), 409
 
     loc = engine.state.current_location
     previous_loc = dict(loc)
+    # Validate the whole destination before charging travel time or incrementing revision.
+    target = planet or loc.get("planet")
+    cities = engine.galaxy_map.list_cities(target)
+    destination = city or (loc.get("city") if target == loc.get("planet") else next(iter(cities), None))
+    if city and city not in cities:
+        return jsonify({"error": "Города нет на карте выбранной планеты."}), 400
+    if district and district not in {d["name"] for d in engine.galaxy_map.list_districts(target, destination)}:
+        return jsonify({"error": "Района нет в выбранном городе."}), 400
+    if engine.state.corridor:
+        if engine.combat_engine.in_combat or place:
+            return jsonify({"error": "Сейчас нельзя войти напрямую. Выбери действие района."}), 409
+        if planet and planet != loc.get("planet") and planet not in engine.galaxy_map.get_routes_from(loc.get("planet", "")):
+            return jsonify({"error": "Нет маршрута."}), 400
+        engine.state.corridor["revision"] += 1
+
+    if place:
+        # Free play has ordinary establishments as well as scene-controlled rooms.
+        if (target != loc["planet"] or destination != loc["city"] or
+                (district and district != loc["district"]) or
+                engine.state.phase != "playing" or engine.combat_engine.in_combat):
+            return jsonify({"error": "Сначала доберись до нужного района."}), 409
+        public = engine.galaxy_map.list_establishments(target, destination, loc["district"])
+        if not any(e["name"] == place and not e.get("room") and not e.get("citylife") for e in public):
+            return jsonify({"error": "Этого места нет в списке общедоступных заведений."}), 400
+        if loc.get("place") == place:
+            return jsonify({"error": "Персонаж уже здесь."}), 409
 
     # If moving to another planet — check routes, advance time
     if planet and planet != loc.get("planet"):
@@ -719,8 +808,7 @@ def api_map_move():
             hours = int(route["time"].split("-")[0].split()[0])
         except (ValueError, IndexError, AttributeError):
             hours = 72
-        for _ in range(hours):
-            engine._advance_time(60)
+
         cities = engine.galaxy_map.list_cities(planet)
         new_city = city or (cities[0] if cities else "?")
         new_districts = engine.galaxy_map.list_districts(planet, new_city)
@@ -729,6 +817,8 @@ def api_map_move():
             "planet": planet, "city": new_city,
             "district": new_district, "place": place,
         })
+        engine._advance_time(hours * 60)
+        engine._tick_world()
         # Space travel event
         space_event = LocationEvents.on_planet_travel()
         # Auto-spawn NPC at new location
@@ -745,14 +835,15 @@ def api_map_move():
 
     # Moving within same planet
     travel_event = None
+    travel_minutes = 8 if place else 0
     if city and city != loc.get("city"):
-        engine._advance_time(120)
+        travel_minutes = 120
         loc["city"] = city
         districts = engine.galaxy_map.list_districts(loc["planet"], city)
         loc["district"] = district or (districts[0]["name"] if districts else "?")
         travel_event = LocationEvents.on_district_change("Средний")
     elif district and district != loc.get("district"):
-        engine._advance_time(30)
+        travel_minutes = 30
         # Get district security for event chance
         dist_data = engine.galaxy_map.get_district(loc.get("planet",""), loc.get("city",""), district)
         security = dist_data.get("security", "Средний") if dist_data else "Средний"
@@ -766,6 +857,10 @@ def api_map_move():
         "district": loc["district"], "place": loc["place"],
     })
     loc = engine.state.current_location
+
+    if travel_minutes:
+        engine._advance_time(travel_minutes)
+        engine._tick_world()
 
     # Maybe auto-spawn NPC in new district (30% chance)
     import random
@@ -788,7 +883,7 @@ def api_map_move():
 @app.route("/api/npcs")
 def api_npcs():
     """Get known NPCs from registry."""
-    npcs = engine.state.npc_registry.get_known_npcs(limit=20)
+    npcs = engine.state.npc_registry.get_known_npcs(limit=len(engine.state.npc_registry.npcs))
     return jsonify({
         "npcs": npcs,
         "total": len(engine.state.npc_registry.npcs),
@@ -897,7 +992,7 @@ def api_factions():
             "reputation": rep,
             "standing": FactionSystem.get_standing(rep),
         })
-    return jsonify({"factions": result})
+    return jsonify({"factions": result, **local_context(engine)})
 
 # ---- API: Quest Management ----
 @app.route("/api/quest/add", methods=["POST"])
@@ -921,24 +1016,9 @@ def api_advance_quest():
     quest_id = data.get("quest_id", "")
     for q in engine.state.active_quests:
         if q.get("id") == quest_id:
-            QuestTracker.advance_quest(q)
-            if q["status"] == "completed":
-                engine.state.active_quests.remove(q)
-                engine.state.completed_quests.append(q)
-                # Give rewards
-                engine.add_credits(q.get("reward_credits", 0))
-                engine.add_xp(q.get("reward_xp", 0))
-                # Track completion for procedural system
-                if q.get("procedural"):
-                    engine.quest_generator.on_quest_complete(q.get("type", ""))
-                    engine.consequences.log_action("completed_major_quest", {
-                        "quest_title": q["title"], "turn": engine.state.world_sim.turn_count,
-                    })
-                # Apply reputation rewards
-                for faction, amount in q.get("reward_reputation", {}).items():
-                    engine.state.faction_reputation[faction] = (
-                        engine.state.faction_reputation.get(faction, 0) + amount
-                    )
+            if q.get("episode") or q.get("source_id"):
+                return jsonify({"error": "Эта задача изменяется действиями в эпизоде."}), 409
+            engine.advance_quest(q)
             return jsonify({"quest": q})
     return jsonify({"error": "Квест не найден"}), 404
 

@@ -375,6 +375,18 @@ html, body {
 }
 .quick-btn:hover { border-color: var(--cyan); color: var(--cyan); }
 
+.shipment-panel {
+    flex-shrink: 0;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg2);
+}
+.shipment-summary, .shipment-choices { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.shipment-summary strong { color: var(--cyan); }
+.shipment-summary span { color: var(--text2); }
+.shipment-choices:not(:empty) { margin-top: 8px; }
+.shipment-choices .btn { white-space: normal; text-align: left; }
+
 /* News Ticker */
 .news-ticker {
     background: linear-gradient(90deg, var(--bg1), var(--bg2), var(--bg1));
@@ -772,3 +784,47 @@ html, body {
 .recruit-quote { font-size: 0.8em; color: #a855f7; font-style: italic; margin: 4px 0; padding-left: 8px; border-left: 2px solid rgba(168,85,247,0.3); }
 .recruit-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 .companion-quest { font-size: 0.8em; color: var(--gold); margin: 4px 0; }
+
+#screen-menu { overflow-y:auto; justify-content:safe center; }
+.corridor-menu, #district-panel { background: var(--bg2); border: 1px solid var(--border); }
+.corridor-menu summary, #district-panel summary { padding: 10px; color:var(--cyan); cursor:pointer; }
+.corridor-menu p, #district-panel { font-size:14px; line-height:1.5; }
+#district-panel { flex-shrink:0; }
+#district-body { max-height:33vh; overflow-y:auto; padding:0 14px 8px; }
+#district-body p { margin:4px 0; }
+#district-body .btn { white-space:normal; text-align:left; margin:3px; }
+.district-cards { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); }
+.district-cards article { padding:10px; background:var(--bg); border-left:2px solid var(--cyan); }
+.district-cards small { display:block; color:var(--text2); }
+@media(max-height:740px) { .shipment-panel { max-height:18vh; overflow:auto; } #district-body {max-height:28vh;} }
+#season-mode { background:var(--bg); color:var(--cyan); border:1px solid var(--border); padding:10px; display:block; margin:8px auto; width:94%; }
+.season { padding:8px 12px; background:var(--bg); margin-bottom:8px; border-left:2px solid #ebb361; }
+.season strong { color:#efc990; }
+.season small { display:block; color:var(--text2); }
+.season progress { accent-color:#eab76a; margin-left:16px; width:22%; height:8px; }
+.neighbors { border-bottom:1px solid var(--border); padding-bottom:6px; }
+.neighbors small, .neighbors strong { display:block; padding:6px 0; }
+.neighbors strong { color:var(--cyan); }
+.neighbors p { border-left:2px solid var(--border); padding-left:8px; }
+#city-panel {flex-shrink:0; background:var(--bg2); border:1px solid var(--border); font-size:14px; line-height:1.45;}
+#city-panel summary {cursor:pointer; color:var(--cyan); padding:8px 12px;}
+#city-body {max-height:36vh; overflow:auto; padding:0 12px 12px;}
+#city-body p, #city-body h4 {margin:5px 0;}
+#city-body small {display:block; opacity:.85; margin:4px 0;}
+#city-body strong {display:block; color:var(--cyan);}
+#city-body button {white-space:normal; text-align:left; margin:3px; height:auto; line-height:1.4;}
+#city-body .skill-match, .city-neighbor {border-left:3px solid var(--cyan); padding-left:8px;}
+.street-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));}
+.life-search {padding:9px 12px; width:100%; background:var(--bg2); border:1px solid var(--border); color:inherit; margin-bottom:8px;}
+.option-list [hidden] {display:none!important;}
+.npc-card[hidden]{display:none!important;}
+#city-body .street-grid button:disabled { opacity:.7; }
+.home-visit,.city-council {padding:9px 13px; border:1px solid var(--border); border-radius:6px; margin:8px 0; background:var(--bg2);}
+.home-visit {border-left:3px solid var(--cyan);}
+#city-panel .city-council summary {padding:3px 0;}
+.city-council strong {margin-top:9px;}
+
+.city-life {margin:9px 0; padding:6px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg2); overflow-wrap:anywhere;}
+#city-panel .city-life summary {padding:4px 0;}
+#city-panel .city-life strong {margin:6px 0;}
+#city-panel .city-life details {margin-top:7px; border-top:1px solid var(--border);}

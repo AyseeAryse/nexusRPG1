@@ -44,6 +44,7 @@ async function apiFetch(url, options = {}) {
 // ---- State ----
 let gameState = null;
 let selectedPreset = null;
+let startEpisode = null;
 let isSending = false;
 let creationMode = null;
 let creationData = null;
@@ -71,9 +72,18 @@ function showScreen(id) {
     const screen = document.getElementById('screen-' + id);
     if (screen) {
         screen.classList.add('active');
-        if (id === 'menu') checkAIStatus();
+        if (id === 'menu') { drawer(false); checkAIStatus(); }
         if (id === 'char-create') initCharCreation();
+        if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
     }
+}
+
+function beginNewGame(episode = null) {
+    const mode = document.getElementById('season-mode').value;
+    startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
+    const roles = { 'corridor/home': 'Житель', 'corridor/city': 'Служащий', 'corridor/tech': 'Техник' };
+    setText('creation-intro', roles[episode] ? 'Нью-Токио · ' + roles[episode] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    showScreen('char-create');
 }
 
 // ---- Boot Sequence ----
@@ -110,7 +120,7 @@ async function bootSequence() {
             progress = 100;
         } else {
             addBootLine(status, `[AI]  ⚠ AI не подключен: ${data.ai.hint || data.ai.status}`, 'warn');
-            addBootLine(status, '[AI]  Настройте в меню Настройки', 'warn');
+            addBootLine(status, '[AI]  «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
             progress = 90;
         }
         bar.style.width = progress + '%';
@@ -147,8 +157,8 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'AI: ✗ не подключен';
-            el.className = 'ai-status error';
+            el.textContent = 'Без модели доступны «Жизнь района» и «Критическая партия».';
+            el.className = 'ai-status offline';
         }
     } catch {
         el.textContent = 'AI: ✗ сервер недоступен';
@@ -365,6 +375,33 @@ function goCreationStep(step) {
     if (step === 3 && creationData) renderFormativeYears();
     if (step === 4 && creationData) renderSpecializations();
     if (step === 5 && creationData) renderPointAllocation();
+    if (creationData && [2,3,4].includes(step)) {
+        const list = target.querySelector('.option-list');
+        let search = target.querySelector('.life-search');
+        if (!search) {
+            search = document.createElement('input');
+            search.type = 'search';
+            search.className = 'life-search';
+            search.setAttribute('aria-label', 'Поиск по биографии и навыкам');
+            list.before(search);
+        }
+        search.value = '';
+        const cards = [...list.querySelectorAll('.option-card')];
+        search.placeholder = 'Поиск по названию и навыкам · вариантов ' + cards.length;
+        search.oninput = () => {
+            const q = search.value.toLowerCase().trim();
+            let header;
+            for (const el of list.children) {
+                if (el.classList.contains('option-group-header')) {
+                    header = el;
+                    header.hidden = true;
+                } else {
+                    el.hidden = !el.textContent.toLowerCase().includes(q) && !header?.textContent.toLowerCase().includes(q);
+                    if (!el.hidden && header) header.hidden = false;
+                }
+            }
+        };
+    }
 }
 
 // ---- Presets ----
@@ -404,24 +441,32 @@ async function startGamePreset() {
     if (!selectedPreset) return alert('Выберите пресет!');
     const name = document.getElementById('inp-char-name-preset').value.trim();
     if (!name) return alert('Введите имя!');
+    await startCharacterSession(name, { preset_id: selectedPreset.id });
+}
+
+async function startCharacterSession(name, profile) {
     showLoading(true);
     try {
-        await fetch('/api/character/create', {
+        const created = await apiFetch('/api/character/create', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ preset_id: selectedPreset.id })
+            body: JSON.stringify(profile)
         });
-        const resp = await fetch('/api/game/start', {
+        if (created.error) return;
+        const data = await apiFetch('/api/game/start', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ name })
+            body: JSON.stringify({ name, episode: startEpisode })
         });
-        const data = await resp.json();
+        if (data.error) return;
         gameState = data.game_state;
         updateGameUI(gameState);
         clearNarrative();
+        closeSidePanel();
         if (data.narrative) addNarrativeMessage(data.narrative, 'gm');
+        if (data.warning) addErrorMessage(data.warning);
         showScreen('game');
-    } catch (e) { alert('Ошибка: ' + e.message); }
-    showLoading(false);
+    } finally {
+        showLoading(false);
+    }
 }
 
 // ---- Custom Creation Steps ----
@@ -456,6 +501,10 @@ function renderOrigins() {
                 ${modsHtml}
             `;
             item.onclick = () => {
+                if (customChar.origin !== o.id) {
+                    customChar.formative = null;
+                    document.getElementById('btn-fy-next').disabled = true;
+                }
                 customChar.origin = o.id;
                 list.querySelectorAll('.option-card').forEach(c => c.classList.remove('selected'));
                 item.classList.add('selected');
@@ -728,34 +777,16 @@ async function startGameCustom() {
     if (!customChar.origin) return alert('Выберите происхождение!');
     if (!customChar.specialization) return alert('Выберите специализацию!');
 
-    showLoading(true);
-    try {
-        const payload = {
-            preset_id: 'custom', name,
-            age: parseInt(document.getElementById('inp-age').value) || 30,
-            origin: customChar.origin,
-            formative_years: customChar.formative || '',
-            specialization: customChar.specialization,
-            backstory: document.getElementById('inp-backstory')?.value || '',
-            attributes: customChar.attributes,
-            skills: Object.fromEntries(Object.entries(customChar.skills).filter(([_, v]) => v > 0)),
-        };
-        await fetch('/api/character/create', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(payload)
-        });
-        const resp = await fetch('/api/game/start', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ name })
-        });
-        const data = await resp.json();
-        gameState = data.game_state;
-        updateGameUI(gameState);
-        clearNarrative();
-        if (data.narrative) addNarrativeMessage(data.narrative, 'gm');
-        showScreen('game');
-    } catch (e) { alert('Ошибка: ' + e.message); }
-    showLoading(false);
+    await startCharacterSession(name, {
+        preset_id: 'custom', name,
+        age: parseInt(document.getElementById('inp-age').value) || 30,
+        origin: customChar.origin,
+        formative_years: customChar.formative || '',
+        specialization: customChar.specialization,
+        backstory: document.getElementById('inp-backstory')?.value || '',
+        attributes: customChar.attributes,
+        skills: Object.fromEntries(Object.entries(customChar.skills).filter(([_, v]) => v > 0)),
+    });
 }
 
 // ============================================================
@@ -807,6 +838,7 @@ async function loadGame(slotName) {
             gameState = data.game_state;
             updateGameUI(gameState);
             clearNarrative();
+            closeSidePanel();
 
             // FIXED: Restore chat history, filtering out system prompts
             const history = data.conversation_history || [];
@@ -869,10 +901,10 @@ async function deleteSave(slotName) {
 // GAMEPLAY — FIXED: error handling, AI errors shown nicely
 // ============================================================
 
-async function sendAction() {
+async function sendAction(text = null) {
     if (isSending) return;
     const input = document.getElementById('player-input');
-    const action = input.value.trim();
+    const action = (text ?? input.value).trim();
     if (!action) return;
 
     isSending = true;
@@ -880,19 +912,23 @@ async function sendAction() {
     document.getElementById('btn-send').disabled = true;
     addNarrativeMessage(action, 'player');
     const typingId = showTypingIndicator();
+    const episode = gameState?.critical_shipment;
+    const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
+    let streamedMessage = null;
 
     try {
         const resp = await fetch('/api/action/stream', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ action })
+            body: JSON.stringify({ action, episode_stage: episodeStage, corridor_revision: gameState?.corridor?.revision })
         });
 
         if (resp.ok && resp.headers.get('content-type')?.includes('text/event-stream')) {
             removeTypingIndicator(typingId);
-            const msgEl = createNarrativeElement('', 'gm');
+            const msgEl = streamedMessage = createNarrativeElement('', 'gm');
             const reader = resp.body.getReader();
             const decoder = new TextDecoder();
             let fullText = '', buffer = '';
+            let settled = false;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -918,6 +954,7 @@ async function sendAction() {
                             } else if (data.type === 'subsystem') {
                                 handleSubsystemResult(data.data);
                             } else if (data.type === 'done') {
+                                settled = true;
                                 // V7: done now contains rich data
                                 const doneData = data.data;
                                 if (doneData.game_state) {
@@ -929,15 +966,20 @@ async function sendAction() {
                                     updateGameUI(gameState);
                                 }
                                 handlePostActionEvents(doneData);
+                            } else if (data.type === 'error') {
+                                settled = true;
+                                fullText = '';
+                                msgEl.remove();
+                                input.value = action;
+                                addErrorMessage(data.data.error);
                             }
                         } catch {}
                     }
                 }
             }
+            if (!settled) throw new Error('Поток завершился до подтверждения хода');
             // After stream complete — render with choice buttons
-            if (fullText.match(/^\[ОШИБКА/)) {
-                msgEl.className = 'msg msg-error';
-            } else {
+            if (msgEl.isConnected) {
                 msgEl.innerHTML = formatNarrative(fullText);
                 scrollNarrative();
             }
@@ -947,7 +989,7 @@ async function sendAction() {
             if (data.dice_results) addDiceResult(data.dice_results);
             // Combat or subsystem JSON response (not streamed)
             const text = data.narrative || data.error || 'Неизвестная ошибка';
-            if (text.match(/^\[ОШИБКА/)) {
+            if (data.error || text.match(/^\[ОШИБКА/)) {
                 addErrorMessage(text);
             } else {
                 addNarrativeMessage(text, 'gm');
@@ -957,28 +999,24 @@ async function sendAction() {
         }
     } catch {
         removeTypingIndicator(typingId);
-        try {
-            const resp2 = await fetch('/api/action', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ action })
-            });
-            const data = await resp2.json();
-            if (data.dice_results) addDiceResult(data.dice_results);
-            const text = data.narrative || data.error || 'Ошибка';
-            if (text.match(/^\[ОШИБКА/)) {
-                addErrorMessage(text);
-            } else {
-                addNarrativeMessage(text, 'gm');
-            }
-            if (data.game_state) { gameState = data.game_state; updateGameUI(gameState); }
-        } catch (e2) {
-            addErrorMessage('⚠ Не удалось подключиться к ИИ: ' + e2.message);
-        }
+        streamedMessage?.remove();
+        addErrorMessage('Ответ оборвался. Проверь состояние игры перед повтором действия.');
+        const current = await apiFetch('/api/state');
+        if (current.phase) { gameState = current; updateGameUI(gameState); }
+    } finally {
+        isSending = false;
+        document.getElementById('btn-send').disabled = false;
+        input.focus();
     }
+}
 
-    isSending = false;
-    document.getElementById('btn-send').disabled = false;
-    input.focus();
+function openWork() {
+    const panel = document.getElementById('city-panel');
+    const life = panel.querySelector('.city-life');
+    if (!life || panel.classList.contains('hidden')) return quickAction('Поискать работу или контракт');
+    panel.open = true;
+    life.open = true;
+    life.scrollIntoView({block: 'start'});
 }
 
 function quickAction(action) {
@@ -1137,7 +1175,8 @@ function updateGameUI(state) {
 
     setText('game-char-name', c.name || '—');
     setText('game-char-class', `${c.class || c.origin_name || '?'} Ур.${c.level || 1}`);
-    setText('game-location', `${[loc.planet, loc.country, loc.city].filter(Boolean).join(' › ') || '?'} • ${loc.district || ''}`);
+    const location = [loc.planet, loc.country, loc.city, loc.district, loc.place].filter(Boolean);
+    setText('game-location', location.join(' › ') || '?');
     setText('game-time', state.time || '—');
 
     const hpPct = c.hp_max ? (c.hp / c.hp_max * 100) : 100;
@@ -1155,6 +1194,34 @@ function updateGameUI(state) {
     setText('san-text', `${c.sanity || 0}/${c.sanity_max || 0}`);
     setText('xp-text', `${c.xp || 0}/${c.xp_next || 1000}`);
     setText('credits-text', formatNum(c.credits || 0));
+    renderShipmentPanel(state.critical_shipment);
+    renderDistrict(state.corridor);
+    renderCity(state.citylife);
+    renderDesk(state);
+}
+
+function renderShipmentPanel(episode) {
+    const panel = document.getElementById('shipment-panel');
+    const choices = document.getElementById('shipment-choices');
+    const active = Boolean(episode?.actions.length && !episode.background);
+    panel.classList.toggle('hidden', !episode);
+    document.getElementById('free-play-actions').classList.toggle('hidden', active);
+    document.getElementById('player-input').placeholder = active ? 'Номер действия или его текст' : 'Что ты делаешь?...';
+    choices.replaceChildren();
+    if (!episode) return;
+
+    setText('shipment-title', episode.title);
+    const role = { declined: 'Ты отказался от заказа.', unanswered: 'Смена провела приёмку сама.', helped: 'Ты участвовал в приёмке.' };
+    const participation = role[episode.participation] || '';
+    setText('shipment-status', `${episode.status} · ${episode.destination} · сутки ${episode.day}${episode.reserve == null ? '' : ' · запас ' + episode.reserve + ' ед.'} · принято ${episode.delivered} ед. ${participation}`.trim());
+    episode.actions.forEach((label, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${index + 1}. ${label}`;
+        button.addEventListener('click', () => sendAction(label));
+        choices.appendChild(button);
+    });
 }
 
 function addNarrativeMessage(text, type) {
@@ -1353,6 +1420,7 @@ function removeTypingIndicator(id) {
 
 // ---- Side Panels — FIXED: Russian skill names ----
 function togglePanel(panel) {
+    drawer(false);
     const sp = document.getElementById('side-panel');
     if (!sp.classList.contains('hidden') && sp.dataset.current === panel) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
@@ -1389,6 +1457,7 @@ function renderCharacterPanel(container) {
 
     // Character info block
     html += '<div class="char-info-block">';
+    if (c.formative_years_name) html += `<div class="char-info-row"><span class="char-info-label">Годы становления</span><span class="char-info-val">${c.formative_years_name}</span></div>`;
     if (c.origin_name) html += `<div class="char-info-row"><span class="char-info-label">Происхождение</span><span class="char-info-val">${c.origin_name}</span></div>`;
     if (c.specialization_name || c.class) html += `<div class="char-info-row"><span class="char-info-label">Специализация</span><span class="char-info-val">${c.specialization_name || c.class}</span></div>`;
     if (c.age) html += `<div class="char-info-row"><span class="char-info-label">Возраст</span><span class="char-info-val">${c.age}</span></div>`;
@@ -1597,8 +1666,6 @@ async function renderShopPanel(container) {
             html += `<div class="world-econ down">🏴 Чёрный рынок — нелегальные товары</div>`;
         }
 
-        let html = `<div class="shop-credits">Баланс: ₡${credits.toLocaleString('ru-RU')}</div>`;
-
         // Price indicator
         if (priceMod > 1.05) html += `<div class="world-econ up">📈 Цены повышены (×${priceMod.toFixed(2)})</div>`;
         else if (priceMod < 0.95) html += `<div class="world-econ down">📉 Цены снижены (×${priceMod.toFixed(2)})</div>`;
@@ -1621,7 +1688,7 @@ async function renderShopPanel(container) {
                         <div class="shop-item-stats">${item.stats}</div>
                     </div>
                     <span class="shop-item-price ${canBuy ? '' : 'too-expensive'}">₡${item.price.toLocaleString('ru-RU')}</span>
-                    <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}')">Купить</button>
+                    <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}', ${item.price})">Купить</button>
                 </div>`;
             });
         }
@@ -1638,11 +1705,11 @@ function filterShop(btn, category) {
     });
 }
 
-async function buyItem(itemId) {
+async function buyItem(itemId, quote) {
     try {
         const resp = await fetch('/api/shop/buy', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ item_id: itemId })
+            body: JSON.stringify({ item_id: itemId, quote })
         });
         const data = await resp.json();
         if (data.success) {
@@ -1653,12 +1720,14 @@ async function buyItem(itemId) {
             renderShopPanel(content);
         } else {
             addNarrativeMessage(`⚠ ${data.error}`, 'system');
+            if (resp.status === 409) renderShopPanel(document.getElementById('side-panel-content'));
         }
     } catch { addNarrativeMessage('⚠ Ошибка покупки', 'system'); }
 }
 
 function updateCreditsUI(credits) {
     setText('credits-text', (credits || 0).toLocaleString('ru-RU'));
+    if (gameState) renderDesk(gameState);
 }
 
 async function renderWorldPanel(container) {
@@ -1717,14 +1786,34 @@ function showWorldEvent(data) {
 
 async function renderQuestsPanel(container) {
     try {
-        const data = await (await fetch('/api/quests')).json();
-        const a = data.active || [], c = data.completed || [];
-        if (!a.length && !c.length) { container.innerHTML = '<div class="empty-state">Нет квестов</div>'; return; }
-        let html = '';
-        if (a.length) { html += '<div class="panel-section-title">АКТИВНЫЕ</div>'; a.forEach(q => { html += `<div class="quest-item"><b>${q.title || '?'}</b><br>${q.description || ''}</div>`; }); }
-        if (c.length) { html += '<div class="panel-section-title">ЗАВЕРШЁННЫЕ</div>'; c.forEach(q => { html += `<div class="quest-item completed">✓ ${q.title || '?'}</div>`; }); }
-        container.innerHTML = html;
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
+        const data = await apiFetch('/api/quests');
+        if (data._error) throw Error();
+        container.replaceChildren();
+        const add = (el,tag,text,cls) => {
+            const n = document.createElement(tag);
+            n.textContent = text;
+            if (cls) n.className=cls;
+            el.append(n);
+            return n;
+        };
+        if (!data.active?.length && !data.completed?.length) add(container,'p','Нет заданий','empty-state');
+        for (const [name,list] of [['В работе',data.active],['Завершено',data.completed]]) {
+            if (!list?.length) continue;
+            add(container,'h3',name,'panel-section-title');
+            for (const quest of list) {
+                const item = add(container,'section','','quest-item');
+                add(item,'strong',quest.title);
+                add(item,'p',quest.description);
+                if (list !== data.active) continue;
+                const step = quest.stages?.[quest.current_stage];
+                if (step) add(item,'p','Цель · ' + step);
+                if (quest.source_id && gameState?.work_order) {
+                    const jump=add(item,'button','Перейти к заявке','btn');
+                    jump.onclick=()=>{closeSidePanel();document.getElementById('today').scrollTop=0;};
+                }
+            }
+        }
+    } catch { container.textContent = 'Не удалось открыть журнал.'; }
 }
 
 // ---- MAP PANEL ----
@@ -1817,7 +1906,8 @@ async function moveToDistrict(district) {
             if (data.travel_event) handleTravelEvent(data.travel_event);
             if (data.new_npc) addNarrativeMessage(`👤 В толпе замечаешь нового человека...`, 'system');
             closeSidePanel();
-            sendAction(`Перемещаюсь в район ${district} и осматриваюсь`);
+            gameState = await fetch("/api/state").then(response => response.json());
+            updateGameUI(gameState);
         }
     } catch { addNarrativeMessage('⚠ Ошибка перемещения', 'system'); }
 }
@@ -1832,7 +1922,8 @@ async function moveToCity(city) {
         if (data.success) {
             addNarrativeMessage(`🏙 Перемещение в город: ${city}`, 'system');
             closeSidePanel();
-            sendAction(`Прибываю в ${city} и осматриваю окрестности`);
+            gameState = await fetch("/api/state").then(response => response.json());
+            updateGameUI(gameState);
         }
     } catch { addNarrativeMessage('⚠ Ошибка перемещения', 'system'); }
 }
@@ -1848,16 +1939,41 @@ async function moveToPlanet(planet) {
         if (data.success) {
             addNarrativeMessage(`🚀 ${data.message}`, 'system');
             closeSidePanel();
-            sendAction(`Прибываю на ${planet}. Выхожу из корабля и осматриваюсь`);
+            gameState = await fetch("/api/state").then(response => response.json());
+            updateGameUI(gameState);
         } else {
             addNarrativeMessage(`⚠ ${data.error}`, 'system');
         }
     } catch { addNarrativeMessage('⚠ Ошибка перелёта', 'system'); }
 }
 
-function visitPlace(place) {
+async function visitPlace(place) {
     closeSidePanel();
-    sendAction(`Иду в ${place}`);
+    const room = gameState.citylife?.rooms.find(r => r.address === place);
+    if (room) {
+        document.getElementById('city-panel').open = true;
+        if (!room.current) return sendAction(room.label);
+        return;
+    }
+    const label = 'Район · Войти · ' + place;
+    const local = gameState.corridor?.neighborhood;
+    if (local?.actions.some(a => a.label === label)) return sendAction(label);
+    if (local && gameState.location.place === place) return;
+    if (gameState.corridor) {
+        addNarrativeMessage('Выбирай открытые адреса через панель района или «Улицы и жители».', 'system');
+        return;
+    }
+    try {
+        const response = await fetch('/api/map/move', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({place})
+        });
+        const data = await response.json();
+        if (!data.success) return addNarrativeMessage(data.error || 'Адрес недоступен.', 'system');
+        gameState = await fetch('/api/state').then(r => r.json());
+        updateGameUI(gameState);
+        addNarrativeMessage('Вход · ' + place + ' · 8 мин', 'system');
+    } catch { addNarrativeMessage('Не удалось обновить карту.', 'system'); }
 }
 
 // ---- NPC PANEL ----
@@ -1876,11 +1992,21 @@ async function renderNPCPanel(container) {
                 <div class="npc-name">${dispEmoji} ${npc.name}</div>
                 <div class="npc-info">${npc.role} | ${npc.faction}</div>
                 <div class="npc-appearance">${(npc.appearance || []).join('; ')}</div>
+                ${npc.resident ? `<div class="npc-info">${npc.workplace} · ${npc.personality} · доверие ${npc.trust}/5</div>` : ''}
                 <div class="npc-speech">Речь: ${npc.speech_style} | Встреч: ${npc.met_count}</div>
                 ${npc.notes?.length ? `<div class="npc-notes">${npc.notes.slice(-2).join('; ')}</div>` : ''}
             </div>`;
         });
         container.innerHTML = html;
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.placeholder = 'Имя, район, профессия, характер';
+        search.setAttribute('aria-label', 'Поиск знакомых');
+        search.className = 'life-search';
+        search.oninput = () => container.querySelectorAll('.npc-card').forEach(card => {
+            card.hidden = !card.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+        });
+        container.prepend(search);
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 
@@ -2618,7 +2744,22 @@ async function renderFactionsPanel(container) {
     try {
         const data = await apiFetch('/api/factions');
         const factions = data.factions || [];
-        let html = '<div class="panel-section-title">⚖️ РЕПУТАЦИЯ ФРАКЦИЙ</div>';
+        const nearby = document.createElement('section');
+        nearby.className = 'local-groups';
+        const line = (tag, text) => {
+            const n = document.createElement(tag);
+            n.textContent = text;
+            nearby.append(n);
+        };
+        line('h3', 'В этом районе');
+        for (const f of data.local || []) {
+            line('strong', f.name + (f.code ? ' · ' + f.code : ''));
+            line('p', f.standing + ' · ' + (f.score > 0 ? '+' : '') + f.score);
+        }
+        if (!data.local?.length) line('p','Нет сведений о местных организациях.');
+        const percent = Math.round((data.modifier - 1) * 100);
+        line('small', percent ? 'Цены по репутации ' + (percent > 0 ? '+' : '') + percent + '%' : 'Репутация пока не меняет цены.');
+        let html = '<div class="panel-section-title">РЕПУТАЦИЯ</div>';
 
         if (factions.length === 0) {
             html += '<div class="empty-state">Пока нет данных о репутации</div>';
@@ -2643,6 +2784,7 @@ async function renderFactionsPanel(container) {
 
         html += '<div class="panel-section-title" style="margin-top:16px;font-size:0.8em;color:#666">Репутация меняется от ваших действий. Помощь фракции повышает статус, враждебные действия — понижают.</div>';
         container.innerHTML = html;
+        container.prepend(nearby);
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 
@@ -2657,3 +2799,227 @@ function showLoading(show) { document.getElementById('loading-overlay').classLis
 
 // ---- Init ----
 document.addEventListener('DOMContentLoaded', () => { loadSettings(); bootSequence(); });
+
+function renderDistrict(d) {
+    const panel = document.getElementById('district-panel');
+    panel.classList.toggle('hidden', !d);
+    const body = document.getElementById('district-body');
+    body.replaceChildren();
+    if (!d) return;
+    const local = d.neighborhood;
+    setText('district-heading', (local?.place || 'Индустриальный коридор') + ' · День ' + d.day + ' · ' + d.role);
+    const put = (parent, tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        parent.appendChild(el);
+        return el;
+    };
+    function buttons(box, id) {
+        const actions = d.actions.filter(a => a.scene === id);
+        actions.forEach(a => {
+            const button = put(box, 'button', a.label.replace('Район · ', '') + ' · ' + a.minutes + ' мин');
+            button.className = 'btn btn-sm';
+            button.onclick = () => sendAction(a.label);
+        });
+
+    }
+    if (local && (local.place || local.task)) {
+        const box = put(body, 'details', '');
+        box.className = 'neighbors';
+        put(box, 'summary', 'Люди и снабжение · ' + local.people.length + ' на смене');
+        if (local.task) put(box, 'strong', local.task);
+        if (local.market) put(box, 'p', local.market);
+        if (local.notice) put(box, 'small', local.notice);
+        local.people.forEach(line => put(box, 'p', line));
+        local.actions.forEach(a => {
+            const b = put(box, 'button', a.label.slice('Район · '.length) + ' · ' + a.minutes + ' мин');
+            b.className = 'btn btn-sm';
+            b.onclick = () => sendAction(a.label);
+        });
+        box.open = Boolean(local.task || local.look || local.place && local.place !== 'Индустриальный коридор'
+            || local.actions.some(a => a.op === 'accept'));
+    }
+    if (d.season) renderSeason(body, d.season, put);
+    if (!d.season || d.day <= 7) put(body, 'p', d.dispatch);
+    const cards = put(body, 'div', '');
+    cards.className = 'district-cards';
+    d.scenes.forEach(s => {
+        const box = put(cards, 'article', '');
+        put(box, 'strong', s.title + ' · ' + s.source);
+        put(box, 'small', s.address);
+        put(box, 'p', s.setup);
+        if (s.reason) put(box, 'p', s.reason);
+        buttons(box, s.id);
+    });
+    const map = put(body, 'div', '');
+    put(map, 'p', d.look);
+    buttons(map, null);
+    const log = put(body, 'details', '');
+    put(log, 'summary', 'Журнал и связи · ' + d.trust.join(' · '));
+    put(log, 'p', d.scope);
+    put(log, 'p', d.items.join(' · '));
+    d.journal.slice().reverse().forEach(line => put(log, 'p', line));
+    body.scrollTop = 0;
+}
+
+document.getElementById('season-mode').onchange = event => {
+    document.getElementById('season-hint').hidden = event.target.value === 'corridor';
+};
+
+function renderSeason(body, s, put) {
+    const box = put(body, 'div', '');
+    box.className = 'season';
+    const duration = minutes => {
+        const days = Math.floor(minutes/1440);
+        const hours = Math.floor((minutes%1440)/60);
+        return [days && days+' д', hours && hours+' ч', minutes%60 && minutes%60+' мин'].filter(Boolean).join(' ');
+    };
+    put(box, 'strong', 'Сезон · ' + s.closed + '/90 суток');
+    const meter = put(box, 'progress', '');
+    meter.max = 90;
+    meter.value = s.closed;
+    put(box, 'p', s.summary);
+    const actionRow = story => {
+        for (const a of s.actions.filter(a=>a.story === story)) {
+            const btn = put(box, 'button', a.label.replace('Район · ', '') + ' · ' + duration(a.minutes));
+            btn.className = 'btn btn-sm';
+            btn.onclick = () => sendAction(a.label);
+        }
+    };
+    if (s.finish) put(box, 'p', s.finish);
+    if (s.card) {
+        put(box, 'strong', s.card.title + ' · ' + s.card.source + ' · до конца дня ' + s.card.until);
+        put(box, 'p', s.card.setup);
+        put(box, 'small', s.card.address);
+        actionRow(true);
+        if (!s.actions.some(a=>a.story)) put(box, 'p', 'До утра не хватает времени.');
+    }
+    if (!s.finish && s.history.length) put(box, 'p', s.history[s.history.length-1]);
+    if (s.actions.some(a=>a.label.includes('пятидневки'))) {
+        put(box,'small','При ускорении незавершённые дела решатся без тебя. Рабочий план включает до трёх смен.');
+    }
+    actionRow(false);
+    const ledger = put(box,'details','');
+    put(ledger,'summary','Счета, новости и итоги месяцев');
+    put(ledger,'p',s.prices);
+    put(ledger,'p','В 08:00 оплачиваются еда и проезд. Каждый 10-й день добавляется жильё. Каждый 30-й — обслуживание и 480 ₡ семейных расходов. Долг гасится из доступных денег в конце суток.');
+    for (const m of s.months) put(ledger,'p',m.text);
+    for (const text of [s.council, s.housing, s.residence]) put(ledger,'p',text);
+    for (const line of [...s.history].reverse()) put(ledger,'p',line);
+}
+
+function renderCity(city) {
+    const panel = document.getElementById('city-panel');
+    const body = document.getElementById('city-body');
+    const lifeOpen = body.querySelector('.city-life')?.open;
+    body.replaceChildren();
+    panel.classList.toggle('hidden', !city || !(city.rooms.length || city.task || city.life?.job || city.life?.diary.length));
+    if (!city) return;
+    const active = city.rooms.find(room => room.current);
+    setText('city-title', 'Улицы и жители · ' + (city.zone || '') + ' · ' + city.shift + (city.task ? ' · есть дело' : ''));
+    function add(tag, text, parent = body) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        parent.appendChild(node);
+        return node;
+    }
+    function button(item, label, parent = body) {
+        const t = item.minutes;
+        const span = [t >= 1440 && Math.floor(t/1440)+' д', t%1440 >= 60 && Math.floor(t%1440/60)+' ч', t%60 && t%60+' мин'].filter(Boolean).join(' ');
+        const node = add('button', label + ' · ' + span, parent);
+        node.className = 'btn btn-sm';
+        node.onclick = () => sendAction(item.label);
+        return node;
+    }
+    const community = city.community;
+    if (city.task) add('strong', city.task);
+    if (community?.homes.some(row => row.includes('есть новости'))) add('strong', 'У знакомых есть новости. Приглашения на районной доске.');
+    if (community?.visit.length) {
+        const box = add('div', '');
+        box.className = 'home-visit';
+        add('strong', city.look + ' · до 22:00', box);
+        community.visit.forEach(line => add('p', line, box));
+    }
+    city.referrals.forEach(line => add('strong', line));
+    if (active) add('h4', active.address);
+    if (!community?.visit.length) add('p', city.look);
+    city.people.forEach(line => add('p', line).className = 'city-neighbor');
+    if (active && !city.people.length) add('small', 'Здесь никого нет. Проверь соседнюю комнату или вернись к 08:00.');
+    const isCommunity = a => ['support', 'visit', 'skip'].includes(a.op);
+    city.actions.filter(a => !isCommunity(a)).forEach(a => button(a, a.label.replace('Город · ', '')));
+    const life = city.life;
+    if (life) {
+        const box = add('details', '');
+        box.className = 'city-life';
+        box.open = Boolean(lifeOpen && panel.open);
+        const shift = life.actions.find(a => a.op === 'shift');
+        const hint = life.case ? 'выбор смены' : shift ? 'смена доступна' : life.job ? 'есть договор' : 'поиск работы';
+        add('summary', 'Работа и связи · ' + hint, box);
+        if (life.job) add('strong', life.job, box);
+        if (life.case) add('p', life.case, box).className = 'city-neighbor';
+        life.advice.forEach(line => add('small', line, box));
+        for (const a of life.actions.filter(a => a.op !== 'resign')) {
+            const node = button(a, a.label.replace('Город · ', ''), box);
+            if (['hire', 'shift', 'reconcile'].includes(a.op)) node.classList.add('skill-match');
+        }
+        if (life.report) add('p', life.report, box);
+        if (life.contacts.length) {
+            const contacts = add('details', '', box);
+            add('summary', 'Личные связи · ' + life.contacts.length, contacts);
+            life.contacts.forEach(line => add('p', line, contacts));
+        }
+        if (life.diary.length) {
+            add('strong', 'Личный журнал', box);
+            life.diary.slice().reverse().forEach(line => add('small', line, box));
+        }
+        const resign = life.actions.find(a => a.op === 'resign');
+        if (resign) {
+            const exit = add('details', '', box);
+            add('summary', 'Уйти с работы', exit);
+            add('small', 'При новом найме стаж на этом месте начнётся заново.', exit);
+            button(resign, 'Подтвердить увольнение', exit);
+        }
+    }
+    if (community) {
+        const group = add('details', '');
+        group.className = 'city-council';
+        add('summary', 'Районная доска · до решения ' + community.next + ' сут. · приглашений ' + community.homes.length, group);
+        if (community.homes.length) {
+            add('strong', 'В гости с 18:00 до 22:00', group);
+            community.homes.forEach(line => add('p', line, group));
+            city.actions.filter(a => a.op === 'visit').forEach(a => button(a, a.label.replace('Город · ', ''), group));
+        } else add('small', 'При доверии 2 знакомые приглашают домой и принимают подпись под обращением.', group);
+        add('strong', 'Куда пойдут средства района', group);
+        add('small', 'Раз в пять суток можно поддержать одну инициативу в одном районе. Итог зависит и от жителей.', group);
+        community.partners.forEach(line => add('p', line, group));
+        if (community.support) add('strong', 'Твоя подпись · ' + community.support, group);
+        city.actions.filter(a => a.op === 'support').forEach(a => button(a, a.label.replace('Город · ', ''), group));
+        add('strong', 'Загрузка предприятий', group);
+        community.firms.forEach(line => add('p', line, group));
+        community.bulletin.slice().reverse().forEach(line => add('small', line, group));
+        const skip = city.actions.find(a => a.op === 'skip');
+        if (skip) {
+            add('small', 'Время пойдёт до 08:00 дня расчёта. Счета и сроки продолжат действовать.', group);
+            button(skip, skip.label.replace('Город · ', ''), group);
+        }
+    }
+    if (city.notice) add('small', city.notice);
+    if (city.profile) add('p', 'Твоя биография · ' + city.profile);
+    const grid = add('div', '');
+    grid.className = 'street-grid';
+    city.rooms.forEach(r => {
+        const node = button(r, r.address, grid);
+        node.disabled = r.current;
+        add('small', r.skill + ' · ' + r.rank + (r.match.length ? ' · ' + r.match.join(' / ') : ''), node);
+        if (r.match.length) node.classList.add('skill-match');
+    });
+    body.scrollTop = 0;
+    if (lifeOpen && panel.open) body.querySelector('.city-life')?.scrollIntoView({block: 'start'});
+}
+
+document.getElementById('city-panel').addEventListener('toggle', event => {
+    if (event.target.open) document.getElementById('district-panel').open = false;
+});
+document.getElementById('district-panel').addEventListener('toggle', event => {
+    if (event.target.open) document.getElementById('city-panel').open = false;
+});

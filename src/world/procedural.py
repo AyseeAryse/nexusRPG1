@@ -451,6 +451,18 @@ class ProceduralQuestGenerator:
         self.recent_types = []
         self.quest_history_ids = set()
 
+    def to_dict(self) -> Dict:
+        return {"generated_count": self.generated_count, "recent_types": self.recent_types,
+                "quest_history_ids": sorted(self.quest_history_ids)}
+
+    @classmethod
+    def from_dict(cls, data):
+        generator = cls()
+        generator.generated_count = data.get("generated_count", 0)
+        generator.recent_types = data.get("recent_types", [])
+        generator.quest_history_ids = set(data.get("quest_history_ids", []))
+        return generator
+
     def generate_quest(self, player_level: int = 1, location: Dict = None,
                        preferred_type: str = None, faction_standings: Dict = None) -> Dict:
         """Generate a procedural quest appropriate for player."""
@@ -564,6 +576,34 @@ class WorldTicker:
         # V4: time-based tiered event manager
         self._tiered_manager = None
         self._last_legacy_hours = 0  # cooldown for legacy events too
+
+    def to_dict(self) -> Dict:
+        data = {name: getattr(self, name) for name in self._saved_fields}
+        manager = self._tiered_manager
+        if manager and manager._initialized:
+            data["tier_cooldowns"] = manager.last_event_hours
+            data["recent_tier_events"] = manager.recent_events
+        return data
+
+    _saved_fields = ("active_events", "event_history", "faction_tensions", "active_wars",
+                     "active_crises", "turn_counter", "event_id_counter", "_last_legacy_hours")
+
+    @classmethod
+    def from_dict(cls, data):
+        ticker = cls()
+        for name in cls._saved_fields:
+            if name in data:
+                setattr(ticker, name, data[name])
+        # A crisis can also appear in history and in the list of active events.
+        by_id = {event["id"]: event for event in ticker.event_history}
+        for entries in (ticker.active_events, ticker.active_crises):
+            entries[:] = [by_id.setdefault(event["id"], event) for event in entries]
+        if "tier_cooldowns" in data:
+            manager = ticker._get_tiered_manager()
+            manager.last_event_hours = {int(k): v for k, v in data["tier_cooldowns"].items()}
+            manager.recent_events = data.get("recent_tier_events", [])
+            manager._initialized = True
+        return ticker
 
     def _get_tiered_manager(self):
         if self._tiered_manager is None:
@@ -855,6 +895,17 @@ class ConsequenceTracker:
         self.pending: List[Dict] = []
         self.triggered: List[Dict] = []
         self.action_log: List[Dict] = []
+
+    def to_dict(self) -> Dict:
+        return {"pending": self.pending, "triggered": self.triggered, "action_log": self.action_log}
+
+    @classmethod
+    def from_dict(cls, data):
+        tracker = cls()
+        tracker.pending = data.get("pending", [])
+        tracker.triggered = data.get("triggered", [])
+        tracker.action_log = data.get("action_log", [])
+        return tracker
 
     def log_action(self, action_type: str, details: Dict):
         self.action_log.append({"type": action_type, "details": details, "turn": details.get("turn", 0)})
