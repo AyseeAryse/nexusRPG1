@@ -1,0 +1,653 @@
+{
+  "version": 1,
+  "locations": {
+    "flat": [
+      {
+        "src": "locations/flat.webp",
+        "alt": "Кухня 8–14",
+        "variant": "default"
+      },
+      {
+        "src": "locations/flat-late.webp",
+        "alt": "Кухня 8–14, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "hall": [
+      {
+        "src": "locations/hall.webp",
+        "alt": "Общая прачечная",
+        "variant": "default"
+      },
+      {
+        "src": "locations/hall-late.webp",
+        "alt": "Общая прачечная, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "yard": [
+      {
+        "src": "locations/yard.webp",
+        "alt": "Двор с крышей",
+        "variant": "default"
+      },
+      {
+        "src": "locations/yard-late.webp",
+        "alt": "Двор с крышей, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "cafe": [
+      {
+        "src": "locations/cafe.webp",
+        "alt": "Длинный стол",
+        "variant": "default"
+      },
+      {
+        "src": "locations/cafe-late.webp",
+        "alt": "Длинный стол, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "stop": [
+      {
+        "src": "locations/stop.webp",
+        "alt": "Платформа Б",
+        "variant": "default"
+      },
+      {
+        "src": "locations/stop-late.webp",
+        "alt": "Платформа Б, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "waiting": [
+      {
+        "src": "locations/waiting.webp",
+        "alt": "Зал ожидания",
+        "variant": "default"
+      },
+      {
+        "src": "locations/waiting-late.webp",
+        "alt": "Зал ожидания, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "booth": [
+      {
+        "src": "locations/booth.webp",
+        "alt": "Кабина аудиолога",
+        "variant": "default"
+      },
+      {
+        "src": "locations/booth-late.webp",
+        "alt": "Кабина аудиолога, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "school": [
+      {
+        "src": "locations/school.webp",
+        "alt": "Класс акустики",
+        "variant": "default"
+      },
+      {
+        "src": "locations/school-late.webp",
+        "alt": "Класс акустики, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "desk": [
+      {
+        "src": "locations/desk.webp",
+        "alt": "Окно 3",
+        "variant": "default"
+      },
+      {
+        "src": "locations/desk-late.webp",
+        "alt": "Окно 3, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "archive": [
+      {
+        "src": "locations/archive.webp",
+        "alt": "Служебная читальня",
+        "variant": "default"
+      },
+      {
+        "src": "locations/archive-late.webp",
+        "alt": "Служебная читальня, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "porch": [
+      {
+        "src": "locations/porch.webp",
+        "alt": "Приёмная",
+        "variant": "default"
+      },
+      {
+        "src": "locations/porch-late.webp",
+        "alt": "Приёмная, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "bench": [
+      {
+        "src": "locations/bench.webp",
+        "alt": "Испытательный стенд",
+        "variant": "default"
+      },
+      {
+        "src": "locations/bench-late.webp",
+        "alt": "Испытательный стенд, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "depot": [
+      {
+        "src": "locations/depot.webp",
+        "alt": "Весовая",
+        "variant": "default"
+      },
+      {
+        "src": "locations/depot-late.webp",
+        "alt": "Весовая, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "dock": [
+      {
+        "src": "locations/dock.webp",
+        "alt": "Общественный балкон",
+        "variant": "default"
+      },
+      {
+        "src": "locations/dock-late.webp",
+        "alt": "Общественный балкон, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "gate": [
+      {
+        "src": "locations/gate.webp",
+        "alt": "Окно перевозчика",
+        "variant": "default"
+      },
+      {
+        "src": "locations/gate-late.webp",
+        "alt": "Окно перевозчика, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "stage": [
+      {
+        "src": "locations/stage.webp",
+        "alt": "Малая студия",
+        "variant": "default"
+      },
+      {
+        "src": "locations/stage-late.webp",
+        "alt": "Малая студия, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "arc": [
+      {
+        "src": "locations/arc.webp",
+        "alt": "Общая кухня",
+        "variant": "default"
+      },
+      {
+        "src": "locations/arc-late.webp",
+        "alt": "Общая кухня, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "school_l": [
+      {
+        "src": "locations/school_l.webp",
+        "alt": "Нижние ряды",
+        "variant": "default"
+      },
+      {
+        "src": "locations/school_l-late.webp",
+        "alt": "Нижние ряды, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "clinic_l": [
+      {
+        "src": "locations/clinic_l.webp",
+        "alt": "Приёмная",
+        "variant": "default"
+      },
+      {
+        "src": "locations/clinic_l-late.webp",
+        "alt": "Приёмная, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "registry": [
+      {
+        "src": "locations/registry.webp",
+        "alt": "Кабинет 6",
+        "variant": "default"
+      },
+      {
+        "src": "locations/registry-late.webp",
+        "alt": "Кабинет 6, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "stores": [
+      {
+        "src": "locations/stores.webp",
+        "alt": "Окно выдачи",
+        "variant": "default"
+      },
+      {
+        "src": "locations/stores-late.webp",
+        "alt": "Окно выдачи, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "shelter": [
+      {
+        "src": "locations/shelter.webp",
+        "alt": "Зал отдыха",
+        "variant": "default"
+      },
+      {
+        "src": "locations/shelter-late.webp",
+        "alt": "Зал отдыха, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "permit": [
+      {
+        "src": "locations/permit.webp",
+        "alt": "Зал квалификаций",
+        "variant": "default"
+      },
+      {
+        "src": "locations/permit-late.webp",
+        "alt": "Зал квалификаций, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "square_m": [
+      {
+        "src": "locations/square_m.webp",
+        "alt": "Читальня",
+        "variant": "default"
+      },
+      {
+        "src": "locations/square_m-late.webp",
+        "alt": "Читальня, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "garage": [
+      {
+        "src": "locations/garage.webp",
+        "alt": "Стол диспетчера",
+        "variant": "default"
+      },
+      {
+        "src": "locations/garage-late.webp",
+        "alt": "Стол диспетчера, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "platform_m": [
+      {
+        "src": "locations/platform_m.webp",
+        "alt": "Платформа школы",
+        "variant": "default"
+      },
+      {
+        "src": "locations/platform_m-late.webp",
+        "alt": "Платформа школы, поздняя смена",
+        "variant": "late"
+      }
+    ],
+    "kitchen": [
+      {
+        "src": "locations/kitchen.webp",
+        "alt": "Окно кухни",
+        "variant": "default"
+      }
+    ],
+    "council": [
+      {
+        "src": "locations/council.webp",
+        "alt": "Комната пайщиков",
+        "variant": "default"
+      }
+    ]
+  },
+  "npcs": {
+    "haru": [
+      {
+        "src": "npcs/haru.webp",
+        "alt": "Хару Ода",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/haru-focused.webp",
+        "alt": "Хару Ода",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/haru-rest.webp",
+        "alt": "Хару Ода",
+        "variant": "rest"
+      }
+    ],
+    "jun": [
+      {
+        "src": "npcs/jun.webp",
+        "alt": "Дзюн Ивая",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/jun-focused.webp",
+        "alt": "Дзюн Ивая",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/jun-rest.webp",
+        "alt": "Дзюн Ивая",
+        "variant": "rest"
+      }
+    ],
+    "ken": [
+      {
+        "src": "npcs/ken.webp",
+        "alt": "Кэн Эндо",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/ken-focused.webp",
+        "alt": "Кэн Эндо",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/ken-rest.webp",
+        "alt": "Кэн Эндо",
+        "variant": "rest"
+      }
+    ],
+    "sae": [
+      {
+        "src": "npcs/sae.webp",
+        "alt": "Саэ Мори",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/sae-focused.webp",
+        "alt": "Саэ Мори",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/sae-rest.webp",
+        "alt": "Саэ Мори",
+        "variant": "rest"
+      }
+    ],
+    "rin": [
+      {
+        "src": "npcs/rin.webp",
+        "alt": "Рин Асакура",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/rin-focused.webp",
+        "alt": "Рин Асакура",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/rin-rest.webp",
+        "alt": "Рин Асакура",
+        "variant": "rest"
+      }
+    ],
+    "ito": [
+      {
+        "src": "npcs/ito.webp",
+        "alt": "Доктор Ито",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/ito-focused.webp",
+        "alt": "Доктор Ито",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/ito-rest.webp",
+        "alt": "Доктор Ито",
+        "variant": "rest"
+      }
+    ],
+    "mina": [
+      {
+        "src": "npcs/mina.webp",
+        "alt": "Мина Сэки",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/mina-focused.webp",
+        "alt": "Мина Сэки",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/mina-rest.webp",
+        "alt": "Мина Сэки",
+        "variant": "rest"
+      }
+    ],
+    "arun": [
+      {
+        "src": "npcs/arun.webp",
+        "alt": "Арун Дев",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/arun-focused.webp",
+        "alt": "Арун Дев",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/arun-rest.webp",
+        "alt": "Арун Дев",
+        "variant": "rest"
+      }
+    ],
+    "nao": [
+      {
+        "src": "npcs/nao.webp",
+        "alt": "Нао",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/nao-focused.webp",
+        "alt": "Нао",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/nao-rest.webp",
+        "alt": "Нао",
+        "variant": "rest"
+      }
+    ],
+    "laila": [
+      {
+        "src": "npcs/laila.webp",
+        "alt": "Лейла Ким",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/laila-focused.webp",
+        "alt": "Лейла Ким",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/laila-rest.webp",
+        "alt": "Лейла Ким",
+        "variant": "rest"
+      }
+    ],
+    "toma": [
+      {
+        "src": "npcs/toma.webp",
+        "alt": "Тома Лин",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/toma-focused.webp",
+        "alt": "Тома Лин",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/toma-rest.webp",
+        "alt": "Тома Лин",
+        "variant": "rest"
+      }
+    ],
+    "ada": [
+      {
+        "src": "npcs/ada.webp",
+        "alt": "Ада Сен",
+        "variant": "default"
+      },
+      {
+        "src": "npcs/ada-focused.webp",
+        "alt": "Ада Сен",
+        "variant": "focused"
+      },
+      {
+        "src": "npcs/ada-rest.webp",
+        "alt": "Ада Сен",
+        "variant": "rest"
+      }
+    ]
+  },
+  "heroes": {
+    "home": [
+      {
+        "src": "heroes/home-1.webp",
+        "alt": "Житель дома № 8: портрет 1",
+        "variant": "default",
+        "id": "home-1"
+      },
+      {
+        "src": "heroes/home-2.webp",
+        "alt": "Житель дома № 8: портрет 2",
+        "variant": "default",
+        "id": "home-2"
+      },
+      {
+        "src": "heroes/home-3.webp",
+        "alt": "Житель дома № 8: портрет 3",
+        "variant": "default",
+        "id": "home-3"
+      },
+      {
+        "src": "heroes/home-4.webp",
+        "alt": "Житель дома № 8: портрет 4",
+        "variant": "default",
+        "id": "home-4"
+      },
+      {
+        "src": "heroes/home-5.webp",
+        "alt": "Житель дома № 8: портрет 5",
+        "variant": "default",
+        "id": "home-5"
+      },
+      {
+        "src": "heroes/home-6.webp",
+        "alt": "Житель дома № 8: портрет 6",
+        "variant": "default",
+        "id": "home-6"
+      }
+    ],
+    "tech": [
+      {
+        "src": "heroes/tech-1.webp",
+        "alt": "Техник подрядчика: портрет 1",
+        "variant": "default",
+        "id": "tech-1"
+      },
+      {
+        "src": "heroes/tech-2.webp",
+        "alt": "Техник подрядчика: портрет 2",
+        "variant": "default",
+        "id": "tech-2"
+      },
+      {
+        "src": "heroes/tech-3.webp",
+        "alt": "Техник подрядчика: портрет 3",
+        "variant": "default",
+        "id": "tech-3"
+      },
+      {
+        "src": "heroes/tech-4.webp",
+        "alt": "Техник подрядчика: портрет 4",
+        "variant": "default",
+        "id": "tech-4"
+      },
+      {
+        "src": "heroes/tech-5.webp",
+        "alt": "Техник подрядчика: портрет 5",
+        "variant": "default",
+        "id": "tech-5"
+      },
+      {
+        "src": "heroes/tech-6.webp",
+        "alt": "Техник подрядчика: портрет 6",
+        "variant": "default",
+        "id": "tech-6"
+      }
+    ],
+    "city": [
+      {
+        "src": "heroes/city-1.webp",
+        "alt": "Сотрудник города: портрет 1",
+        "variant": "default",
+        "id": "city-1"
+      },
+      {
+        "src": "heroes/city-2.webp",
+        "alt": "Сотрудник города: портрет 2",
+        "variant": "default",
+        "id": "city-2"
+      },
+      {
+        "src": "heroes/city-3.webp",
+        "alt": "Сотрудник города: портрет 3",
+        "variant": "default",
+        "id": "city-3"
+      },
+      {
+        "src": "heroes/city-4.webp",
+        "alt": "Сотрудник города: портрет 4",
+        "variant": "default",
+        "id": "city-4"
+      },
+      {
+        "src": "heroes/city-5.webp",
+        "alt": "Сотрудник города: портрет 5",
+        "variant": "default",
+        "id": "city-5"
+      },
+      {
+        "src": "heroes/city-6.webp",
+        "alt": "Сотрудник города: портрет 6",
+        "variant": "default",
+        "id": "city-6"
+      }
+    ]
+  }
+}
