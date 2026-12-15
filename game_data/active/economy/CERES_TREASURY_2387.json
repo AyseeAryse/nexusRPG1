@@ -1,0 +1,50 @@
+{
+  "status": "playtest_calibration",
+  "mandate": "ST-07 / SOL-BELT: договорный контур содержания промышленного узла. Не правительство всей Цереры или Пояса.",
+  "opening": 560,
+  "capital_basis": "Неизрасходованный остаток подписанного соглашения пользователей узла о контроле выработок и общей инфраструктуре. Не налоговый бюджет всех жителей Цереры.",
+  "sponsor_opening": 270,
+  "sponsor_basis": "Пул паёв местного промышленного партнёрства на ввод новых участков и приобретение оборудования, без докапитализации в процессе игры.",
+  "policy": "invest",
+  "reserve": 120,
+  "royalty_pct": 8,
+  "period_days": 90,
+  "common_service": 11,
+  "site_fee": 9,
+  "missed_to_suspend": 2,
+  "buyer_reserve": 95,
+  "asset_value": 40,
+  "survey_threshold": 56,
+  "prospects": [
+    {
+      "id": "survey_shaft_4",
+      "label": "Зонд №4",
+      "survey_cost": 135,
+      "survey_days": 120,
+      "commission": 68,
+      "geological_floor": 37,
+      "geological_span": 39,
+      "viable_lots": 45,
+      "grade": 85,
+      "lot_limit": 4,
+      "days": 30,
+      "work_cost": 12,
+      "ask": 27
+    },
+    {
+      "id": "survey_shaft_9",
+      "label": "Зонд №9",
+      "survey_cost": 145,
+      "survey_days": 150,
+      "commission": 81,
+      "geological_floor": 24,
+      "geological_span": 63,
+      "viable_lots": 46,
+      "grade": 88,
+      "lot_limit": 5,
+      "days": 45,
+      "work_cost": 14,
+      "ask": 29
+    }
+  ]
+}

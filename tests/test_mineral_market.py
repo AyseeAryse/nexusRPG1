@@ -19,6 +19,7 @@ def variants(api, client, paths, paused=()):
     m = api.engine.state.solar_exchange
     v = m[minerals.KEY]
     v["paused_sites"] = list(paused)
+    v["treasury"]["cfg"]["policy"] = "reserve"  # ECON-06 isolates existing suppliers from new investment.
     return api.engine, m, v
 
 

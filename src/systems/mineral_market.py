@@ -54,7 +54,7 @@ def receive(s, m, day, minute):
     v = m.get(KEY)
     if not v:
         return
-    transit = []
+    transit, received = [], []
     for order in v["orders"]:
         if order["due"] > day:
             transit.append(order)
@@ -62,10 +62,12 @@ def receive(s, m, day, minute):
         ledger.transfer(s.economic_ledger, order["id"] + ":accepted", ESCROW, order["seller"],
                         order["qty"] * order["ask"], minute,
                         "Принята фактическая поставка руды с участка", order["id"])
+        received.append(order)
         v["ore"] += order["qty"]
         v["sites"][order["site"]]["received"] += order["qty"]
         notice(v, day, f"Принята руда: {order['label']}, партий {order['qty']}, цена {order['ask']} ₡ за партию.")
     v["orders"] = transit
+    return received
 
 
 def purchase(s, m, day, minute):
@@ -90,7 +92,8 @@ def purchase(s, m, day, minute):
     for site in p["sites"]:
         sid = site["id"]
         rec = v["sites"][sid]
-        if not rec["remaining"] or sid in v["paused_sites"] or site["grade"] < p["min_grade"]:
+        if (not rec["remaining"] or rec.get("suspended") or sid in v["paused_sites"]
+                or site["grade"] < p["min_grade"]):
             continue
         # The score is landed price plus time cost. Low on material: fast suppliers matter more.
         ask = site["ask"] + (3 if 2 * rec["remaining"] <= site["reserve"] else 0)
@@ -103,7 +106,7 @@ def purchase(s, m, day, minute):
         if not need:
             break
         rec = v["sites"][sid]
-        seller = site["account"]
+        seller = rec.get("owner", site["account"])
         permit = 0 if rec["permitted"] else site["permit"]
         budget = max(0, ledger.balance(j, buyer) - p["workshop_cash_reserve"])
         float_cash = max(0, ledger.balance(j, seller) - permit)
@@ -160,7 +163,7 @@ def overview(m):
             "parts_markup": mark_up(m), "primary_exhausted": v["legacy_depleted"] is not None,
             "sources": [{"name": site["label"],
                          "status": ("выработан" if not v["sites"][site["id"]]["remaining"]
-                                    else "приостановлен" if site["id"] in v["paused_sites"]
+                                    else "приостановлен" if site["id"] in v["paused_sites"] or v["sites"][site["id"]].get("suspended")
                                     else "допущен" if v["sites"][site["id"]]["permitted"]
                                     else "не законтрактован")}
                         for site in v["cfg"]["sites"]]}

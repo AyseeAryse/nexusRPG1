@@ -6,7 +6,7 @@ never increment stock. Events do not need a hero or individual jobs.
 """
 from copy import deepcopy
 
-from . import mineral_market as minerals
+from . import ceres_treasury as treasury, mineral_market as minerals
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -225,11 +225,13 @@ def open_day(s, day):
     m["active"] = True
     cfg = m["cfg"]
     recent = accept(s, m, day)
-    minerals.receive(s, m, day, moment(day))
+    ore_arrivals = minerals.receive(s, m, day, moment(day))
+    treasury.collect(s, m, ore_arrivals or (), day, moment(day))
     report = None
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
         crop, parts = production(s, m, day)
+        treasury.cycle(s, m, day, moment(day))
         minerals.purchase(s, m, day, moment(day))
         cap = dict(cfg["route_capacity"])
         elapsed = day - m["epoch"]
@@ -399,6 +401,7 @@ def view(s):
     sector = minerals.overview(m)
     if sector and key == "belt":
         data["minerals"] = sector
+        data["treasury"] = treasury.public(s, m)
         data["parts_price"] = parts_price(m) if data["parts_stock"] else None
     if sector and key in ("mars", "moon"):
         lane = next(l for l in m["cfg"]["lanes"] if l["from"] == "belt" and l["to"] == key and l["cargo"] == "parts")
@@ -428,6 +431,9 @@ def prompt(s):
         data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
         if x["primary_exhausted"]:
             data.append("Основная выработка исчерпана и не восстановится.")
+    if v.get("treasury"):
+        pub = v["treasury"]
+        data.append(f"Казна промышленного узла {pub['balance']} ₡, резерв {pub['reserve']} ₡; разведка оплачена на {pub['survey_spend']} ₡.")
     if "parts_quote" in v:
         data.append(f"Текущая расчётная цена промпартии с Цереры {v['parts_quote']} ₡, это не гарантированный рейс.")
     data.append("Не придумывай отгрузки, деньги и полномочия. Дата прибытия в расписании не является приёмкой.")
@@ -462,6 +468,7 @@ def check(s):
         balances[f"ongoing_{cargo}"] = needed
     return {
         **minerals.check(s, m),
+        **treasury.check(s, m),
         "solar_stock": all(st[k] == n and n >= 0 for k, n in balances.items() if not k.startswith("ongoing_")),
         "solar_in_transit": all(n == sum(r["qty"] for r in m["orders"] if r["cargo"] == k.removeprefix("ongoing_"))
                                 for k,n in balances.items() if k.startswith("ongoing_")),

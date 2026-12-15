@@ -1943,6 +1943,16 @@ async function renderWorldPanel(container) {
                 line('Партия ремкомплектов: ' + (trade.parts_price === null ? 'нет в продаже' : trade.parts_price + ' ₡'));
                 for (const site of ore.sources) line(site.name + ': ' + site.status);
             }
+            if (trade.treasury) {
+                const budget = trade.treasury;
+                line('Казна промышленного узла: ' + budget.balance + ' ₡ · резерв: ' + budget.reserve + ' ₡');
+                line('Роялти и сборы: ' + (budget.royalties + budget.fees) + ' ₡ · разведка: ' + budget.survey_spend + ' ₡ · содержание: ' + budget.public_costs + ' ₡');
+                if (budget.public_arrears || budget.assessed_site_dues) {
+                    line('Просрочка: казна ' + budget.public_arrears + ' ₡ · участки ' + budget.assessed_site_dues + ' ₡');
+                }
+                const statuses = {survey:'в разведке', proved:'запас подтверждён', operating:'введён', barren:'запас не подтвердился'};
+                for (const project of budget.program) line(project.name + ': ' + statuses[project.status]);
+            }
             if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
             for (const ship of trade.in_transit || []) {
                 line(ship.from + ' → ' + ship.to + ': ' + ship.goods + ' × ' + ship.qty + ' · ожидается в день ' + ship.eta);
