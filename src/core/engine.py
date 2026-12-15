@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import ceres_treasury, mineral_market
+from src.systems import ceres_treasury, economic_scale, mineral_market
 from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
@@ -155,6 +155,7 @@ class GameState:
         self.corridor: Optional[Dict] = None
         self.citylife = {}
         self.economic_ledger = {}
+        self.economic_scale = {}
         self.solar_exchange = {}
         self.orbit = {}
         self.ghetto: Optional[Dict] = None
@@ -183,6 +184,7 @@ class GameState:
             "corridor": self.corridor,
             "citylife": self.citylife,
             "economic_ledger": self.economic_ledger,
+            "economic_scale": self.economic_scale,
             "solar_exchange": self.solar_exchange,
             "orbit": self.orbit,
             "ghetto": self.ghetto,
@@ -205,6 +207,7 @@ class GameState:
         s.citylife = dict(s.citylife)
         old_book = s.citylife.pop("economic_ledger", {})
         s.economic_ledger = ledger_storage.unpack(data.get("economic_ledger", old_book))
+        s.economic_scale = data.get("economic_scale") or {}
         old_exchange = s.citylife.pop(solar_exchange.KEY, {})
         s.solar_exchange = data.get(solar_exchange.KEY, old_exchange)
         # Older saves had planet/city/district only. Keep their city, district
@@ -225,7 +228,8 @@ class GameEngine:
     # Runtime campaign fields are checkpointed together, including subsystem state and cooldowns.
     _TURN_READ_ONLY_FIELDS = {"kb", "ai", "dice", "galaxy_map", "streets", "_creation_data"}
 
-    def __init__(self, data_dir=None, saves_dir=None, db_dir=None):
+    def __init__(self, data_dir=None, saves_dir=None, db_dir=None, economy_profile=True):
+        self.economy_profile = economy_profile
         self.data_dir = data_dir or config.GAME_DATA_DIR
         self.saves_dir = saves_dir or config.SAVES_DIR
         self.db_dir = db_dir or config.DATABASE_DIR
@@ -1353,7 +1357,8 @@ class GameEngine:
 
         elif action_type == "sell":
             sell_result = ShopMechanics.sell_item(
-                self.state.character, self.state.inventory, target
+                self.state.character, self.state.inventory, target,
+                blocked_ids=("C_RATION_3D",) if self.state.economic_scale else (),
             )
             result.update(sell_result)
 
@@ -1682,6 +1687,8 @@ class GameEngine:
             return {"error": "Сначала создай персонажа."}
         if self.state.phase == "playing":
             return {"error": "Игра уже началась. Для новой игры создай персонажа."}
+        if self.economy_profile:
+            economic_scale.install(self.state, self.kb.get_file(economic_scale.FILE))
         if episode == ghetto.EPISODE or (episode is None and self.state.character.get("origin") == ghetto.ORIGIN_ID):
             self.state.game_time.update(hour=20, minute=45)
             intro = ghetto.start(self.state, character_name, self._campaign_minute())
@@ -1789,7 +1796,7 @@ class GameEngine:
 
     def _install_polar_procurement(self):
         if self.state.citylife.get(lunar_filters.KEY):
-            polar_procurement.install(self.state, self.kb.get_file(polar_procurement.FILE),
+            polar_procurement.install(self.state, economic_scale.shape(self.state, "lunar", self.kb.get_file(polar_procurement.FILE)),
                                       self.kb.get_file(critical_shipment.CONTENT_FILE), self._campaign_minute())
 
     def _install_households(self):
@@ -1798,18 +1805,18 @@ class GameEngine:
         supply.install(self, day)
         lunar_filters.install(self, day)
         if self.state.orbit and self.state.citylife.get(lunar_filters.KEY):
-            spec = self.kb.get_file(market_network.FILE)
+            spec = economic_scale.shape(self.state, "lunar", self.kb.get_file(market_network.FILE))
             atlas = self.kb.get_file(corridor.FILE) or {}
             site = atlas.get("rooms", {}).get(spec["terminal_site"]) if spec else None
             market_network.install(self.state, spec, site, day)
             if self.state.citylife.get(market_network.KEY):
                 household_charges.install(self.state)
-                solar_exchange.install(self.state, self.kb.get_file(solar_exchange.FILE),
+                solar_exchange.install(self.state, economic_scale.shape(self.state, "solar", self.kb.get_file(solar_exchange.FILE)),
                                        supply.data(self.kb, "TRADE_ROUTES_MASTER"), self.streets, day)
                 mineral_market.install(self.state.solar_exchange, self.state,
-                                       self.kb.get_file(mineral_market.FILE), day)
+                                       economic_scale.shape(self.state, "mineral", self.kb.get_file(mineral_market.FILE)), day)
                 ceres_treasury.install(self.state.solar_exchange, self.state,
-                                       self.kb.get_file(ceres_treasury.FILE), day)
+                                       economic_scale.shape(self.state, "treasury", self.kb.get_file(ceres_treasury.FILE)), day)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():

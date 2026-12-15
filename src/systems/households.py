@@ -135,7 +135,8 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
         f.update(
             queue=min(14, max(0, load - filled - 2 * f["jobs"])),
             closed=filled,
-            wage=61 + filled * 8 + min(12, 3 * f["jobs"]),
+            wage=(finance_state.economic_scale.get("benchmarks", {}).get("district_day_wage",61)
+                  if finance_state else 61) + filled * 8 + min(12, 3 * f["jobs"]),
             jobs=0,
             lost=0,
         )

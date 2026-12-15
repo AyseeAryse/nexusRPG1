@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import critical_shipment, market_network, polar_procurement, solar_exchange, supply
+from . import economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -13,7 +13,7 @@ def install(e, day):
     if KEY in s.citylife or (s.corridor or {}).get("mvp"):
         return
     catalog = supply.data(e.kb, "citylife_2387")
-    cfg = catalog.get(KEY)
+    cfg = economic_scale.shape(s, "lunar", catalog.get(KEY))
     content = e.kb.get_file(critical_shipment.CONTENT_FILE)
     districts = s.citylife.get("districts", {})
     if not cfg or not content or not all(u["zone"] in districts for u in cfg["users"]) or cfg["hub"] not in districts:

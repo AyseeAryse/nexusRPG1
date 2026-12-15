@@ -6,7 +6,7 @@ never increment stock. Events do not need a hero or individual jobs.
 """
 from copy import deepcopy
 
-from . import ceres_treasury as treasury, mineral_market as minerals
+from . import economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -396,7 +396,10 @@ def view(s):
         data["food_stock"] = m["stock"][f"{key}_food"]
         data["shortage"] = m[f"{key}_unfed"]
         data["parts_stock"] = m["stock"][f"{key}_parts"]
-        data["ration_price"] = price(m, key) if data["food_stock"] else None
+        data["ration_price"] = price(m, key) if retail_food(m,key) else None
+        if m["cfg"].get("retail"):
+            data["retail_packs"] = retail_food(m,key)
+            data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
     sector = minerals.overview(m)
     if sector and key == "belt":
@@ -426,6 +429,8 @@ def prompt(s):
         data.append(rows[-1]["text"])
     if "food_stock" in v:
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
+    if "retail_packs" in v:
+        data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
     if "minerals" in v:
         x = v["minerals"]
         data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
@@ -469,6 +474,10 @@ def check(s):
     return {
         **minerals.check(s, m),
         **treasury.check(s, m),
+        "solar_ration_packs": all(
+            econ.shelf_balanced(g(f"sold_{key}_food",0), g(f"sold_{key}_packs",0),
+                                m.get("loose_packs",{}).get(key,0), econ.size(m["cfg"]["retail"]))
+            for key in ("mars","belt")) if m["cfg"].get("retail") else True,
         "solar_stock": all(st[k] == n and n >= 0 for k, n in balances.items() if not k.startswith("ongoing_")),
         "solar_in_transit": all(n == sum(r["qty"] for r in m["orders"] if r["cargo"] == k.removeprefix("ongoing_"))
                                 for k,n in balances.items() if k.startswith("ongoing_")),
@@ -489,7 +498,7 @@ MANAGED_ITEMS = (RETAIL_ITEM, PART_ITEM)
 
 
 def parts_price(m):
-    return 110 + minerals.mark_up(m)
+    return m["cfg"].get("retail",{}).get("part_retail",110) + minerals.mark_up(m)
 
 
 def price(m, key):
@@ -498,7 +507,15 @@ def price(m, key):
     p = m["cfg"]["production"]
     typical = p[f"{key}_local_food"]
     stock = m["stock"][f"{key}_food"]
-    return 8 + max(0, (typical - stock + 2) // 3) + (m[f"{key}_unfed"] + 2) // 3
+    retail = m["cfg"].get("retail",{})
+    pressure = max(0, (typical - stock + 2) // 3) + (m[f"{key}_unfed"] + 2) // 3
+    scale = retail.get("ration_pressure_step",1)
+    return retail.get("pack_price",8) + min(10,pressure) * scale if retail else 8 + pressure
+
+
+def retail_food(m, key):
+    return econ.retail_count(m["stock"][f"{key}_food"],m.get("loose_packs",{}).get(key,0),
+                             econ.size(m["cfg"].get("retail",{})))
 
 
 def on_market(s, m, key):
@@ -511,13 +528,15 @@ def offers(s, items):
         return items
     # Do not bypass a shortage by showing the legacy untracked copy here.
     items = [i for i in items if i["id"] != "C_RATION_3D"]
-    if on_market(s, m, key) and m["stock"][f"{key}_food"]:
+    retail = m["cfg"].get("retail",{})
+    if on_market(s, m, key) and retail_food(m,key):
         items.append({"id": RETAIL_ITEM, "category": "consumables", "name": "Кооперативный рацион",
-                      "price": price(m, key), "base_price": 8, "rarity":"common",
-                      "stats":"Пайковая партия с местного склада", "stock":m["stock"][f"{key}_food"]})
+                      "price": price(m, key), "base_price": retail.get("pack_price",8), "rarity":"common",
+                      "stats":"Один индивидуальный паёк на трое суток" if retail else "Пайковая партия с местного склада",
+                      "stock":retail_food(m,key)})
     if on_market(s, m, key) and key == "belt" and minerals.overview(m) and m["stock"]["belt_parts"]:
         items.append({"id":PART_ITEM, "category":"materials", "name":"Партия ремкомплектов Цереры",
-                      "price":parts_price(m), "base_price":110, "rarity":"common",
+                      "price":parts_price(m), "base_price":retail.get("part_retail",110), "rarity":"common",
                       "stats":"Партия из того же склада, что снабжает Луну и Марс", "stock":m["stock"]["belt_parts"]})
     return items
 
@@ -532,13 +551,22 @@ def sale(s, item, minute):
     cargo = "parts" if is_part else "food"
     stock = f"{key}_{cargo}"
     quoted = parts_price(m) if is_part else price(m, key)
-    if m["stock"][stock] < 1 or item["price"] != quoted:
+    retail = m["cfg"].get("retail",{})
+    if (m["stock"][stock] if is_part else retail_food(m,key)) < 1 or item["price"] != quoted:
         raise ValueError("Invalid managed trade quote")
     counter = f"sold_{stock}"
-    series = f"{key}:parts" if is_part else key
-    event = f"solar:retail:{series}:{m['totals'].get(counter, 0) + 1}"
+    split = bool(retail) and not is_part
+    series = f"{key}:parts" if is_part else f"{key}:pack" if split else key
+    tick = f"sold_{key}_packs" if split else counter
+    event = f"solar:retail:{series}:{m['totals'].get(tick, 0) + 1}"
     ledger.transfer(s.economic_ledger, event, "hero:wallet", m["cfg"]["operating_accounts"][key], quoted,
-                    minute, "Выдана складская партия на местном рынке", event, wallet=s.character)
-    m["stock"][stock] -= 1
-    amount(m, counter, 1)
+                    minute, "Розничная выдача на местном рынке", event, wallet=s.character)
+    if split:
+        shelf = m.setdefault("loose_packs",{})
+        m["stock"][stock], shelf[key], opened = econ.open_and_sell(m["stock"][stock], shelf.get(key,0), econ.size(retail))
+        amount(m,counter,int(opened))
+        amount(m,tick,1)
+    else:
+        m["stock"][stock] -= 1
+        amount(m, counter, 1)
     return True

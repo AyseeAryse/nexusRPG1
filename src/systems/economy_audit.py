@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, solar_exchange
+from . import economic_scale as econ, economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, solar_exchange
 
 
 def inspect(state):
@@ -16,6 +16,9 @@ def inspect(state):
     o = state.orbit
     if o:
         accuracy["tokyo_stock"] = o["stock"] == 12 + o["delivered"] + o["imports"] - o["used"] - o["sold"]
+        retail = o.get("retail",{})
+        if retail:
+            accuracy["tokyo_ration_packs"] = econ.shelf_balanced(o["sold"],retail.get("sold_packs",0),retail.get("loose",0),econ.size(retail))
         order = o["contract"] or {}
         accuracy["tokyo_cargo"] = o["made"] == o["delivered"] + o.get("cancelled", 0) + order.get("qty", 0)
         if ration_finance.active(state):

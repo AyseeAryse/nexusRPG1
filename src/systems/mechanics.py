@@ -67,7 +67,7 @@ class ShopMechanics:
 
     @staticmethod
     def sell_item(character: Dict, inventory: List[Dict], item_name: str,
-                  qty: int = 1) -> Dict:
+                  qty: int = 1, blocked_ids=()) -> Dict:
         """Sell item from inventory at 40% value."""
         item_name_lower = item_name.lower()
         target = None
@@ -86,8 +86,8 @@ class ShopMechanics:
             return {"error": f"Предмет «{item_name}» не найден в инвентаре"}
 
         from .solar_exchange import MANAGED_ITEMS
-        if target.get("id") in MANAGED_ITEMS:
-            return {"error": "Распределённые кооперативные пайки не выкупают обратно."}
+        if target.get("id") in MANAGED_ITEMS or target.get("id") in blocked_ids:
+            return {"error": "Товары из распределительного резерва не выкупают обратно."}
         if target.get("qty", 1) < qty:
             return {"error": f"Недостаточно: {target.get('qty', 1)} шт."}
 

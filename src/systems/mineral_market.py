@@ -96,7 +96,7 @@ def purchase(s, m, day, minute):
                 or site["grade"] < p["min_grade"]):
             continue
         # The score is landed price plus time cost. Low on material: fast suppliers matter more.
-        ask = site["ask"] + (3 if 2 * rec["remaining"] <= site["reserve"] else 0)
+        ask = site["ask"] + (p.get("scarcity_premium",3) if 2 * rec["remaining"] <= site["reserve"] else 0)
         stock = primary + v["ore"] + m["stock"]["belt_scrap"]
         urgency = 3 if stock < m["cfg"]["production"]["belt_batch_max"] else 1
         if ask <= p["max_unit_bid"]:
@@ -149,7 +149,7 @@ def mark_up(m):
     if not v or v["opened"] is None:
         return 0
     # Rising replacement cost and real stock pressure, not a random market ticker.
-    pressure = max(0, 5 - m["stock"]["belt_parts"]) * 5
+    pressure = max(0, 5 - m["stock"]["belt_parts"]) * m["cfg"].get("retail",{}).get("part_pressure_step",5)
     return min(v["cfg"]["max_part_markup"], v["unit_cost"] + pressure)
 
 

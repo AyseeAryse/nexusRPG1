@@ -14,7 +14,7 @@ def game(tmp_path, monkeypatch):
     model = Mock()
     model.generate.return_value = 'Идёт дождь.[STATE]{"time_minutes":9000,"credits_change":50000,"location":{"planet":"Марс"}}[/STATE]'
     monkeypatch.setattr("src.core.engine.AIConnector", lambda: model)
-    paths = dict(db_dir=str(tmp_path / "db"), saves_dir=str(tmp_path / "saves"))
+    paths = dict(db_dir=str(tmp_path / "db"), saves_dir=str(tmp_path / "saves"), economy_profile=False)
     monkeypatch.setattr(api, "engine", GameEngine(**paths))
     with api.app.test_client() as client:
         yield api, client, model, paths

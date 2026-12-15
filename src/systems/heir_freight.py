@@ -1,6 +1,6 @@
 """A corporate opening that books the existing Earth–Moon filter shipment."""
 
-from . import citylife, critical_shipment, economic_ledger as ledger
+from . import citylife, critical_shipment, economic_scale, economic_ledger as ledger
 
 KEY = "heir_freight"
 EPISODE = KEY
@@ -22,7 +22,7 @@ def eligible(character):
 def install(e, now):
     content = e.kb.get_file(critical_shipment.CONTENT_FILE) or {}
     catalog = e.kb.get_file(citylife.FILE) or {}
-    spec = catalog.get(KEY)
+    spec = economic_scale.shape(e.state, "heir", catalog.get(KEY))
     if not eligible(e.state.character) or not spec or not {"report", "rework", "decline"} <= content.get("routes", {}).keys():
         return None
     found = next(((geo, z) for geo, z in e.streets.items() if z["key"] == spec["zone"]), None)

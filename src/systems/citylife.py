@@ -511,6 +511,10 @@ def act(state, catalog, creation, now, text, add_xp):
             team = a["op"] == "team"
             duration = (135 if team else 90) - 5 * rank - 10 * len(tags)
             pay = (80 if team else 45) + 3 * rank + households.bonus(state, zone, i)
+            rates = state.economic_scale.get("benchmarks")
+            if rates:
+                shift = rates["technician_shift"] if site["skill"] == "engineering" else rates["district_day_wage"]
+                pay = (max(shift // 4, (shift * duration + 479) // 480)) * (2 if team else 1) + 3 * rank + households.bonus(state, zone, i)
             memory["task"] = dict(
                 name=name,
                 dest=full_address(loc, target),

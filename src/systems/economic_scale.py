@@ -1,0 +1,118 @@
+"""Versioned monetary/physical units for the tracked 2387 economy.
+
+A legacy save has no profile. Its prices, balances and in-flight contracts are
+not retroactively converted. Physical capacities are independent of prices.
+"""
+from copy import deepcopy
+
+FILE = "ECONOMIC_SCALE_2387.json"
+
+
+def install(s, spec):
+    if spec and not s.economic_scale:
+        s.economic_scale = deepcopy(spec)
+
+
+def shape(s, key, original):
+    scale = s.economic_scale
+    if not scale or not original:
+        return original
+    values = scale[key]
+    config = deepcopy(original)
+    b = scale["benchmarks"]
+
+    def operating(bill):
+        return bill["crew_shifts"] * b["technician_shift"] + sum(v for k,v in bill.items() if k != "crew_shifts")
+
+    if key == "tokyo":
+        config["finance"].update(kitchen_opening=values["kitchen_opening"], sponsor_opening=values["restart_reserve"])
+        config.update(unit=values["materials_per_lot"], tender_margin=values["tender_margin_per_lot"],
+                      pack_price=b["ration_pack_price"], packs_per_lot=b["packs_per_food_lot"])
+        for o in config["offices"]:
+            o.update(budget=values["contractor_cash"][o["id"]], levy=values["contractor_levy"][o["id"]])
+    elif key == "lunar":
+        if "production" in config:  # shared terminal
+            lunar = config["lunar"]
+            lunar.update(unit_cost=values["terminal_unit"], handling_per_module=values["terminal_handling"],
+                         voyage_cost=values["terminal_voyage"], buyer_opening=values["terminal_opening"],
+                         carrier_opening=values["terminal_carrier"], maintenance_co_pay_per_issued=values["household_co_pay"])
+            lunar["invoice_total"] = lunar["quantity"] * (lunar["unit_cost"] + lunar["handling_per_module"]) + lunar["voyage_cost"]
+            amounts = values["terminal_contributions"]
+            for row in lunar["opening_funds"]["appropriation"]:
+                row["credits"] = amounts[row["actor"]]
+            lunar["opening_funds"]["operator"][0]["credits"] = lunar["carrier_opening"]
+            config["production"]["energy_and_labor_per_unit"] = values["manufacture_unit"]
+            config["credit"].update(lender_cash=values["credit_opening"], draw_cap=values["draw_cap"])
+            config["food_household_rate_per_lot"] = scale["tokyo"]["household_rate"]
+        elif "charter_cycle" in config:
+            config.update(treasury_opening=values["treasury_opening"], maintenance_per_module=values["maintenance_per_module"])
+            config["appropriation"].update(freight=values["freight_appropriation"], maintenance=values["maintenance_appropriation"])
+            config["route"].update(**{n:values[n] for n in ("crew_per_voyage_day","port_fixed","handling_per_unit","carrier_working_cash")})
+            config["charter_cycle"]["amount"] = values["charter_assessment"]
+            config["charter_cycle"]["emergency"]["cap"] = values["emergency_cap"]
+        else:   # local household backup
+            config["emergency_cost"] = values["emergency_cost"]
+    elif key == "solar":
+        for actor, account in config["operating_accounts"].items():
+            config["accounts"][account]["opening"] = values["operator_opening"][actor]
+        for lane in config["lanes"]:
+            lane.update(values["lanes"][lane["id"]])
+        config.update(protected_local_cash=values["protected_cash"], retail={
+            "pack_price":b["ration_pack_price"], "packs_per_lot":b["packs_per_food_lot"],
+            **{n:values[n] for n in ("part_retail","ration_pressure_step","material_premium","part_pressure_step")},
+        })
+        config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
+                                    belt_ore_work_cost=operating(values["smelting"]),
+                                    belt_reclaim_work_cost=operating(values["reclaim"]))
+        for route, cost in values["service_cash"].items():
+            config["maintenance"][route]["service_cost"] = cost
+    elif key == "mineral":
+        config.update(**{n:values[n] for n in ("workshop_cash_reserve","max_unit_bid","max_part_markup")})
+        config["scarcity_premium"] = scale["solar"]["material_premium"]
+        for site in config["sites"]:
+            site.update(values["sites"][site["id"]])
+    elif key == "treasury":
+        config.update(opening=sum(values["appropriation"].values()), asset_value=sum(values["asset_bill"].values()),
+                      **{n:values[n] for n in ("sponsor_opening","reserve","common_service","site_fee","buyer_reserve")})
+        for p in config["prospects"]:
+            terms = values["prospects"][p["id"]]
+            p.update(survey_cost=operating(terms["survey_bill"]), commission=operating(terms["commission_bill"]),
+                     work_cost=terms["work_cost"], ask=terms["ask"])
+    elif key == "heir":
+        config.update(values)
+    return config
+
+
+def size(config):
+    return config.get("packs_per_lot", 1)
+
+
+def retail_count(full, loose, capacity):
+    return full * capacity + loose
+
+
+def open_and_sell(full, loose, capacity):
+    """Break one real sealed lot only if there are no packets on the counter."""
+    if loose:
+        return full, loose - 1, False
+    if full:
+        return full - 1, capacity - 1, True
+    raise ValueError("Ration shelf empty")
+
+
+def shelf_balanced(full_lots_opened, sold_packs, loose, capacity):
+    return 0 <= loose < capacity and full_lots_opened * capacity == sold_packs + loose
+
+
+def view(s):
+    spec = s.economic_scale
+    if not spec:
+        return None
+    b = spec["benchmarks"]
+    return {**b, "price_per_day": b["ration_pack_price"] // b["days_per_pack"],
+            "district_month_base":b["district_day_wage"] * b["paid_shifts_month"],
+            "technician_month_base":b["technician_shift"] * b["paid_shifts_month"]}
+
+
+def no_buyback(s, item):
+    return bool(s.economic_scale and item == "C_RATION_3D")

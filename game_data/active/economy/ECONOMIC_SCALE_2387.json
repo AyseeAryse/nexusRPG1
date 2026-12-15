@@ -1,0 +1,95 @@
+{
+  "id": "purchasing-power-2387-v1",
+  "status": "balance_calibration_not_world_canon",
+  "benchmarks": {
+    "ration_pack_price": 60,
+    "days_per_pack": 3,
+    "packs_per_food_lot": 8,
+    "district_day_wage": 72,
+    "technician_shift": 120,
+    "paid_shifts_month": 24
+  },
+  "tokyo": {
+    "materials_per_lot": 220,
+    "tender_margin_per_lot": 80,
+    "kitchen_opening": 250000,
+    "restart_reserve": 14000,
+    "contractor_cash": {"NF8": 7500, "MC1": 9500},
+    "contractor_levy": {"NF8": 180, "MC1": 220},
+    "household_rate": 340
+  },
+  "lunar": {
+    "terminal_unit": 720,
+    "terminal_handling": 250,
+    "terminal_voyage": 860,
+    "terminal_opening": 69600,
+    "terminal_contributions": {"JP": 20600, "US": 16200, "CN": 13400, "RU": 11800, "IN": 7600},
+    "terminal_carrier": 3600,
+    "manufacture_unit": 320,
+    "credit_opening": 5000,
+    "draw_cap": 1700,
+    "household_co_pay": 960,
+    "emergency_cost": 200,
+    "treasury_opening": 80000,
+    "freight_appropriation": 14800,
+    "maintenance_appropriation": 25000,
+    "charter_assessment": 4200,
+    "crew_per_voyage_day": 660,
+    "port_fixed": 1450,
+    "handling_per_unit": 800,
+    "carrier_working_cash": 10500,
+    "maintenance_per_module": 528,
+    "emergency_cap": 2100
+  },
+  "solar": {
+    "operator_opening": {"mars": 128000, "belt": 161000},
+    "plant_cycle": {"crew_shifts": 18, "water_and_power": 1040},
+    "smelting": {"crew_shifts": 3, "power": 320},
+    "reclaim": {"crew_shifts": 2, "power": 140},
+    "lanes": {
+      "mars_to_belt_food": {"unit_price": 360, "freight": 340},
+      "mars_to_earth_food": {"unit_price": 350, "freight": 320},
+      "belt_to_mars_parts": {"unit_price": 6200, "freight": 580},
+      "belt_to_moon_parts": {"unit_price": 5800, "freight": 640},
+      "mars_to_belt_reclaim": {"unit_price": 550, "freight": 160},
+      "moon_to_belt_reclaim": {"unit_price": 550, "freight": 165}
+    },
+    "protected_cash": {"earth": 3200, "moon": 4200},
+    "service_cash": {"ROUTE-MC": 2900, "ROUTE-EM": 2400, "ROUTE-LB": 3100},
+    "part_retail": 5950,
+    "ration_pressure_step": 6,
+    "material_premium": 130,
+    "part_pressure_step": 250
+  },
+  "mineral": {
+    "workshop_cash_reserve": 26000,
+    "max_unit_bid": 2500,
+    "max_part_markup": 3300,
+    "sites": {
+      "rim_cut": {"opening": 26400, "permit": 8500, "work_cost": 420, "ask": 1020},
+      "survey_spur": {"opening": 34800, "permit": 11800, "work_cost": 590, "ask": 1380}
+    }
+  },
+  "treasury": {
+    "appropriation": {"unspent_charter": 300000, "committed_cash": 95000},
+    "sponsor_opening": 295000,
+    "reserve": 42000,
+    "common_service": 2350,
+    "site_fee": 1700,
+    "asset_bill": {"used_rig": 26000, "power_and_controls": 13900, "inspection": 5100},
+    "buyer_reserve": 26000,
+    "prospects": {
+      "survey_shaft_4": {
+        "survey_bill": {"crew_shifts": 320, "equipment": 26200, "logistics": 13800},
+        "commission_bill": {"crew_shifts": 190, "equipment": 28000, "logistics": 6700},
+        "work_cost": 690, "ask": 1690
+      },
+      "survey_shaft_9": {
+        "survey_bill": {"crew_shifts": 445, "equipment": 35200, "logistics": 15900},
+        "commission_bill": {"crew_shifts": 215, "equipment": 34000, "logistics": 8200},
+        "work_cost": 780, "ask": 1850
+      }
+    }
+  },
+  "heir": {"company_reserve": 37000, "mandate_cap": 12800, "company_cost": 11100, "personal_cost": 12700}
+}

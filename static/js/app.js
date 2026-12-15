@@ -1869,6 +1869,12 @@ async function renderWorldPanel(container) {
             html += `<div class="world-econ ${cls}">📊 Индекс цен: ×${pm.toFixed(2)} | Нестабильность: ${data.instability || 0}%</div>`;
         }
 
+        const scale = data.price_scale;
+        if (scale) {
+            html += '<div class="world-econ">Масштаб цен: индивидуальный паёк на трое суток ' +
+                scale.ration_pack_price + ' ₡ без местной наценки · базовая смена техника ' + scale.technician_shift + ' ₡</div>';
+        }
+
         // News
         const news = data.news_history || [];
         if (news.length) {
@@ -1933,7 +1939,9 @@ async function renderWorldPanel(container) {
             line(trade.role_note);
             if (Number.isInteger(trade.food_stock)) {
                 const ration = trade.ration_price === null ? 'нет в продаже' : trade.ration_price + ' ₡';
-                line('Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
+                line(Number.isInteger(trade.retail_packs)
+                    ? 'Паёк на трое суток: ' + ration + ' · доступно ' + trade.retail_packs + ' шт. · ' + trade.retail_district
+                    : 'Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
                 line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
             }
             if (trade.minerals) {
@@ -1945,7 +1953,7 @@ async function renderWorldPanel(container) {
             }
             if (trade.treasury) {
                 const budget = trade.treasury;
-                line('Казна промышленного узла: ' + budget.balance + ' ₡ · резерв: ' + budget.reserve + ' ₡');
+                line('Остаток сметы промышленного узла: ' + budget.balance + ' ₡ · резерв: ' + budget.reserve + ' ₡');
                 line('Роялти и сборы: ' + (budget.royalties + budget.fees) + ' ₡ · разведка: ' + budget.survey_spend + ' ₡ · содержание: ' + budget.public_costs + ' ₡');
                 if (budget.public_arrears || budget.assessed_site_dues) {
                     line('Просрочка: казна ' + budget.public_arrears + ' ₡ · участки ' + budget.assessed_site_dues + ' ₡');
