@@ -85,6 +85,9 @@ class ShopMechanics:
         if not target:
             return {"error": f"Предмет «{item_name}» не найден в инвентаре"}
 
+        from .solar_exchange import RETAIL_ITEM
+        if target.get("id") == RETAIL_ITEM:
+            return {"error": "Распределённые кооперативные пайки не выкупают обратно."}
         if target.get("qty", 1) < qty:
             return {"error": f"Недостаточно: {target.get('qty', 1)} шт."}
 

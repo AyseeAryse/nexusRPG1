@@ -113,6 +113,9 @@ def shop_offer(engine):
         for item in filtered:
             item["price"] = int(item["price"] * faction_mod)
 
+    from . import solar_exchange
+    filtered = solar_exchange.offers(engine.state, filtered)
+
     # Generate location-aware shop name
     shop_name = "Магазин"
     if place:

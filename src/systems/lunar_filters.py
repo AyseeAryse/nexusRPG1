@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import critical_shipment, market_network, polar_procurement, supply
+from . import critical_shipment, market_network, polar_procurement, solar_exchange, supply
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -77,7 +77,9 @@ def settle(s, day, block, content=None, extra_shift=False):
     stock = old + delivered
     requested = min(max(0, w["reserve_target"] - stock),
                    hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
-    repaired = polar_procurement.repair(s, requested, day * critical_shipment.MINUTES_PER_DAY + 480, block)
+    feasible = solar_exchange.repair_capacity(s, requested)
+    repaired = polar_procurement.repair(s, feasible, day * critical_shipment.MINUTES_PER_DAY + 480, block)
+    solar_exchange.repairs(s, repaired)
     stock += repaired
     # Fixed maintenance in existing districts; alternating order avoids a
     # permanent rich/poor district from a simple iteration artifact.
@@ -116,8 +118,10 @@ def settle(s, day, block, content=None, extra_shift=False):
         row["missed_assessments"] = funding["missed_assessments"]
     if funding.get("reallocated"):
         row["charter_reallocation"] = True
-    if requested > repaired:
-        row["unfunded_repairs"] = requested - repaired
+    if requested > feasible:
+        row["missing_repair_inputs"] = requested - feasible
+    if feasible > repaired:
+        row["unfunded_repairs"] = feasible - repaired
     w["reports"] = (w["reports"] + [row])[-supply.RECEIPTS:]
 
 
@@ -147,6 +151,8 @@ def report(row):
         text.append("Очередной взнос по хартии не поступил.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
+    if row.get("missing_repair_inputs"):
+        text.append(f"Не хватило деталей для восстановления: {row['missing_repair_inputs']} мод.")
     if row.get("unfunded_repairs"):
         text.append(f"Целевая смета не покрыла восстановление: {row['unfunded_repairs']} мод.")
     if row["extra_shift"]:

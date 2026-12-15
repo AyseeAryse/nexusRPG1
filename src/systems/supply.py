@@ -2,7 +2,7 @@
 Only the small local contractors can fail, never the parent organizations.
 """
 
-from . import corridor, market_network, ration_finance as finance
+from . import corridor, market_network, ration_finance as finance, solar_exchange
 
 # Both public panels use the canonical settlement ledger, not simulated headlines.
 BLOCK = 5
@@ -252,6 +252,12 @@ def settle(s, day, extra_shift=False):
         o["stock"] += imported
         o["imports"] += imported
         post(o, f"Пришло 8 партий · {o['route']}.")
+    from_mars = solar_exchange.ration_import(s)
+    if from_mars:
+        imported += from_mars
+        o["stock"] += from_mars
+        o["imports"] += from_mars
+        post(o, f"По рейсу с Марса пришло партий: {from_mars}.")
     demand = len(area["homes"]) + int(firms[3]["queue"] >= 6) + (n % 3 == 1)
     used = min(demand, o["stock"])
     o["used"] += used
@@ -416,7 +422,8 @@ def settle(s, day, extra_shift=False):
         "period": n, "day": day, "stock_before": old_stock, "stock": o["stock"],
         "tariff_before": old_tariff, "tariff": tariff(o),
         "used": used, "short": o["short"], "reserve_cost": reserve_cost,
-        "delivered": delivered, "imported": imported, "meal_recipients": meal_recipients,
+        "delivered": delivered, "imported": imported, "imported_from_mars": from_mars,
+        "meal_recipients": meal_recipients,
         "carrier": inbound["owner"] if inbound else None, "delayed": bool(delayed),
         "dock_delayed": bool(dock_delayed),
         "extra_shift": bool(extra_shift),
@@ -463,7 +470,11 @@ def report(o, r):
     if r.get("extra_shift"):
         parts.append("Совет мастерских утвердил дополнительную смену.")
     if r["imported"]:
-        parts.append(f"По маршруту «{o['route']}» пришло {lots(r['imported'])}.")
+        mars = r.get("imported_from_mars", 0)
+        if r["imported"] - mars:
+            parts.append(f"По маршруту «{o['route']}» пришло {lots(r['imported'] - mars)}.")
+        if mars:
+            parts.append(f"Из Белого Сада доставлено: {lots(mars)}.")
     parts.append(f"Склад: {r['stock_before']} → {r['stock']}. Столовой выдали {lots(r['used'], True)}.")
     if r["short"]:
         parts.append(f"Не хватило партий: {r['short']}. На замещающие рационы начислено {r['reserve_cost']} ₡.")

@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -154,6 +154,7 @@ class GameState:
         self.corridor: Optional[Dict] = None
         self.citylife = {}
         self.economic_ledger = {}
+        self.solar_exchange = {}
         self.orbit = {}
         self.ghetto: Optional[Dict] = None
         self.regional_calendar: Optional[Dict] = None
@@ -181,6 +182,7 @@ class GameState:
             "corridor": self.corridor,
             "citylife": self.citylife,
             "economic_ledger": self.economic_ledger,
+            "solar_exchange": self.solar_exchange,
             "orbit": self.orbit,
             "ghetto": self.ghetto,
             "regional_calendar": self.regional_calendar,
@@ -202,6 +204,8 @@ class GameState:
         s.citylife = dict(s.citylife)
         old_book = s.citylife.pop("economic_ledger", {})
         s.economic_ledger = ledger_storage.unpack(data.get("economic_ledger", old_book))
+        old_exchange = s.citylife.pop(solar_exchange.KEY, {})
+        s.solar_exchange = data.get(solar_exchange.KEY, old_exchange)
         # Older saves had planet/city/district only. Keep their city, district
         # and place intact while adding a geographic country where known.
         s.current_location = normalize_location(s.current_location)
@@ -1102,6 +1106,7 @@ class GameEngine:
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
         parts.extend(lunar_filters.prompt(self.state))
+        parts.extend(solar_exchange.prompt(self.state))
         cargo_news = market_network.feed(self.state)
         if cargo_news:
             parts.append("Подтверждённый грузовой бюллетень: " + cargo_news[-1]["text"])
@@ -1333,7 +1338,8 @@ class GameEngine:
             if item:
                 buy_result = ShopMechanics.buy_item(
                     self.state.character, self.state.inventory, item,
-                    debit=lambda: supply.sale(self.state, item, self._campaign_minute()),
+                    debit=lambda: solar_exchange.sale(self.state, item, self._campaign_minute())
+                    or supply.sale(self.state, item, self._campaign_minute()),
                 )
                 result.update(buy_result)
             else:
@@ -1797,6 +1803,8 @@ class GameEngine:
             market_network.install(self.state, spec, site, day)
             if self.state.citylife.get(market_network.KEY):
                 household_charges.install(self.state)
+                solar_exchange.install(self.state, self.kb.get_file(solar_exchange.FILE),
+                                       supply.data(self.kb, "TRADE_ROUTES_MASTER"), self.streets, day)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():

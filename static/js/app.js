@@ -1892,6 +1892,7 @@ async function renderWorldPanel(container) {
             ['Хозяйственная сводка Нью-Токио', data.supply_news],
             ['Резерв фильтров · Южнополярная колония', data.filter_news],
             ['Грузовой бюллетень · Доки Сектора 7', data.cargo_news],
+            ['Межпланетная торговая сводка', data.solar_news],
             ['Региональный бюллетень', data.regional_news],
         ];
         if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
@@ -1914,6 +1915,29 @@ async function renderWorldPanel(container) {
                 if (!market.local.stock && Number.isInteger(tariff)) stock.textContent += ' · нет в продаже';
                 else if (Number.isInteger(tariff)) stock.textContent += ' · к базовой цене: ' + (tariff > 0 ? '+' : '') + tariff + '%';
                 card.append(stock);
+            }
+            container.prepend(card);
+        }
+        if (data.solar_trade) {
+            const trade = data.solar_trade;
+            const card = document.createElement('div');
+            card.className = 'world-market solar-trade';
+            const title = document.createElement('strong');
+            title.textContent = 'Торговый узел · ' + trade.node;
+            card.append(title);
+            const line = text => {
+                const row = document.createElement('p');
+                row.textContent = text;
+                card.append(row);
+            };
+            line(trade.role_note);
+            if (Number.isInteger(trade.food_stock)) {
+                const ration = trade.ration_price === null ? 'нет в продаже' : trade.ration_price + ' ₡';
+                line('Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
+                line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
+            }
+            for (const ship of trade.in_transit || []) {
+                line(ship.from + ' → ' + ship.to + ': ' + ship.goods + ' × ' + ship.qty + ' · ожидается в день ' + ship.eta);
             }
             container.prepend(card);
         }

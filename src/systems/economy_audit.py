@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance
+from . import economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, solar_exchange
 
 
 def inspect(state):
@@ -37,5 +37,6 @@ def inspect(state):
             and m["initial_cores"] == m["cores"] + m["produced"])
         accuracy["capacity"] = all(0 <= row["filter_points"] + row["food_points"] <= row["capacity"]
                                    for row in m["reports"])
+    accuracy.update(solar_exchange.check(state))
     return {"covered": bool(accuracy), "balanced": bool(accuracy) and all(accuracy.values()),
             "checks": accuracy, "entries": len(j.get("entries", {})), "accounts": balances}

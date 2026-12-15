@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import district_incidents, household_charges, lifetimes, lunar_filters, market_network, ration_finance, supply
+from . import district_incidents, household_charges, lifetimes, lunar_filters, market_network, ration_finance, solar_exchange, supply
 
 DAY = 1440
 BLOCK = 5
@@ -356,6 +356,7 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
         industry = mem["districts"].get("ind")
         industry_vote = council(industry, block) if industry is not None and state.orbit else None
         filter_ledger = mem.get(lunar_filters.KEY)
+        solar_exchange.open_day(state, stamp)
         market_network.begin(state, stamp, filter_ledger["stock"] if filter_ledger else None)
         food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
         market_network.close(state, stamp)
