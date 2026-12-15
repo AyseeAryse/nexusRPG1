@@ -55,7 +55,12 @@ def test_story_choice_changes_next_mission_and_world_event(game, choice, source,
     assert info["custody"] == ("carrier" if outcome == "port" else "school")
     visit(game, final_room)
     step(game, sample.SEE_DOCK if outcome == "port" else sample.SEE_CLASS)
-    assert reload(game)["mvp"]["school"]["dispatch"]["seen"]
+    done = reload(game)["mvp"]["school"]["dispatch"]
+    assert done["seen"]
+    assert not done["destinations"]
+    if outcome == "port":
+        assert "можно забрать" not in done["note"]
+        assert "Ты проверил акт передачи" in done["note"]
     assert not names(current(game)).intersection(sample.VERBS)
     assert game[0].engine.state.corridor["mvp"]["arrival_day"] == 6
     game[2].generate.assert_not_called()
