@@ -24,7 +24,7 @@ def requested(text):
     return text.startswith(PREFIX) or clean(text) in RECOGNIZE
 
 
-def candidate(area, zone, block, deadline, supply_site=None):
+def candidate(area, zone, block, deadline, supply_site=None, subject="food"):
     """Select a recipe and real employer; stable under reads, saves and profile."""
     ready = []
     for recipe in zone.get("incident_rules", ()):
@@ -42,13 +42,13 @@ def candidate(area, zone, block, deadline, supply_site=None):
     prep, _, _, i, recipe = max(ready, key=lambda x: x[:3])
     return dict(id=f"{zone['key']}:{block}:{i}:{recipe['id']}", site=i,
                 recipe=recipe["id"], min_queue=recipe["min_queue"], deadline=deadline,
-                supply=prep)
+                supply=prep, **({"subject": subject} if prep and subject != "food" else {}))
 
 
-def seed(area, zone, block, deadline, supply_site=None):
+def seed(area, zone, block, deadline, supply_site=None, subject="food"):
     # No history or duplicated backlog; even an unseen notice is tied to this
     # period and the selected firm's authoritative state.
-    area["pressure_incident"] = candidate(area, zone, block, deadline, supply_site)
+    area["pressure_incident"] = candidate(area, zone, block, deadline, supply_site, subject)
 
 
 def view(state, zone, area, here, present, now, bonus):
@@ -74,7 +74,11 @@ def view(state, zone, area, here, present, now, bonus):
     }
 
     if committed.get("supply"):
-        notice["public"] += " Участок готовит продуктовую поставку; при такой очереди срок под угрозой."
+        notice["public"] += (
+            " Здесь восстанавливают фильтры для колонии. При такой очереди запас может не покрыть плановые замены."
+            if committed.get("subject") == "filters"
+            else " Участок готовит продуктовую поставку; при такой очереди срок под угрозой."
+        )
 
     def option(kind, text, mins):
         if mins < notice["remaining"]:
@@ -95,7 +99,8 @@ def view(state, zone, area, here, present, now, bonus):
         out["witness"] = (
             f"{supervisor['name']} · слова дежурного: «Заявки накопились; "
             "что именно смена успеет закрыть, станет ясно после расчёта»."
-            + (" Это та смена, которая готовит отправку партии." if committed.get("supply") else "")
+            + (" Эта смена восстанавливает фильтры." if committed.get("subject") == "filters" else
+               " Это та смена, которая готовит отправку партии." if committed.get("supply") else "")
         )
     # Background/training/profession contribute to these same established skill
     # checks, but neither a title nor a skill creates a work-site invitation.
@@ -148,7 +153,8 @@ def apply(state, zone, area, option, diary, day):
         record["choice"] = "support"
         text = f"{name}: обращение учтено. Дополнительная смена получает голоса, но её назначат только по итогам голосования."
         if record.get("supply"):
-            text += " Если выделят смену, она также поможет приготовить груз."
+            text += (" Если выделят смену, она поможет восстановить фильтры."
+                     if record.get("subject") == "filters" else " Если выделят смену, она также поможет приготовить груз.")
     else:
         raise ValueError("Unknown allowed action")
     diary(state, day, text)

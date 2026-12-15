@@ -7,7 +7,7 @@ from time import perf_counter
 from tracemalloc import get_traced_memory, start, stop
 
 from src.core.engine import GameEngine
-from src.systems import citylife, households
+from src.systems import households, lunar_filters
 
 
 def run(seeds=24, days=360):
@@ -15,6 +15,7 @@ def run(seeds=24, days=360):
     timings = []
     sizes = []
     max_history = 0
+    moon_peak_reports = 0
     max_peak = 0
     first = []
     for n in range(seeds):
@@ -28,7 +29,14 @@ def run(seeds=24, days=360):
         t0 = perf_counter()
         for step in range(1, days//households.BLOCK+1):
             target = at + step * households.BLOCK * households.DAY
-            households.advance(s, e.streets, target, citylife.day_at(target), citylife.expire)
+            e._advance_time(target - e._campaign_minute())
+            w = s.citylife[lunar_filters.KEY]
+            assert w["stock"] == w["initial"] + w["received"] + w["remanufactured"] - w["issued"]
+            lunar = w["reports"][-1]
+            count["lunar_changed_filters"] += lunar["issued"]
+            count["lunar_delayed_replacements"] += len(lunar["unserved"])
+            count["lunar_arrivals"] += lunar["received"] > 0
+            moon_peak_reports = max(moon_peak_reports, len(w["reports"]))
             o = s.orbit
             r = o["receipts"][-1]
             assert o["stock"] == 12 + o["delivered"] + o["imports"] - o["used"] - o["sold"]
@@ -48,7 +56,7 @@ def run(seeds=24, days=360):
         if n == 0:
             start()
             target = at + 2 * days * households.DAY
-            households.advance(s, e.streets, target, citylife.day_at(target), citylife.expire)
+            e._advance_time(target - e._campaign_minute())
             _, max_peak = get_traced_memory()
             stop()
     return {
@@ -60,6 +68,7 @@ def run(seeds=24, days=360):
         "extra_year_peak_bytes": max_peak,
         "max_economy_json_bytes": max(sizes),
         "max_local_reports": max_history,
+        "max_lunar_reports": moon_peak_reports,
     }
 
 

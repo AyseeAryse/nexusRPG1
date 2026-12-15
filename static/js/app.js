@@ -1799,6 +1799,7 @@ async function renderWorldPanel(container) {
         const verified = [
             ['Районная доска', data.district_news],
             ['Хозяйственная сводка Нью-Токио', data.supply_news],
+            ['Резерв фильтров · Южнополярная колония', data.filter_news],
             ['Региональный бюллетень', data.regional_news],
         ];
         if (!html && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
@@ -3022,6 +3023,19 @@ function renderCity(city) {
         node.className = 'btn btn-sm';
         node.onclick = () => sendAction(item.label);
         return node;
+    }
+    if (city.filters) {
+        const section = add('section', '', body);
+        section.className = 'home-visit';
+        add('h4', 'Резерв фильтров', section);
+        add('p', city.filters.text, section);
+        const latest = city.filters.reports.at(-1);
+        if (latest) {
+            add('p', latest.text, section);
+            const scene = add('button', 'Сцена у доски фильтров', section);
+            scene.className = 'btn btn-sm';
+            scene.onclick = () => sendAction('Сцена у доски фильтров');
+        }
     }
     const community = city.community;
     const incident = city.incident;

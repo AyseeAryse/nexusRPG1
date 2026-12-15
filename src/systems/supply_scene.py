@@ -3,7 +3,7 @@
 import json
 import re
 
-from . import district_incidents, supply
+from . import district_incidents, lunar_filters, supply
 
 # No caption can add a participant, guarantee a shipment, charge or change time.
 FRAMING = {
@@ -26,6 +26,10 @@ def mode(text):
     plain = plain.removesuffix(" или еще нет").rstrip(" ,")
     if plain in SCENE:
         return "scene"
+    if plain in lunar_filters.QUESTIONS:
+        return "lunar"
+    if plain == "сцена у доски фильтров":
+        return "lunar_scene"
     if plain in READ or STATUS.fullmatch(plain):
         return "read"
     return None
@@ -66,6 +70,16 @@ def framing(e, result):
 
 def read(e, requested):
     s = e.state
+    if requested.startswith("lunar") or lunar_filters.visible(s):
+        cols = lunar_filters.view(s)
+        if not cols:
+            return "Эта сводка доступна в Южнополярной колонии."
+        latest = cols["reports"][-1] if cols["reports"] else None
+        if not latest:
+            return cols["text"]
+        text = latest["source"] + " · " + latest["text"] + " " + cols["text"]
+        return (framing(e, latest["kind"]) + "\n\n" + text
+                if requested in ("lunar_scene", "scene") else text)
     reports = supply.feed(s)
     if not reports:
         return ("Первая хозяйственная сводка появится после сверки."

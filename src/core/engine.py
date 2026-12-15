@@ -25,7 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, supply_scene
+from src.systems import district_incidents, lunar_filters, supply_scene
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
@@ -1042,6 +1042,7 @@ class GameEngine:
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
+        parts.extend(lunar_filters.prompt(self.state))
         regional = households.regional_feed(self.state)
         if regional:
             parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])
@@ -1529,7 +1530,8 @@ class GameEngine:
             ghetto.advance(self.state, self._campaign_minute())
         self._settle_background_shipment()
         now = self._campaign_minute()
-        households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
+        households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire,
+                           self.kb.get_file(critical_shipment.CONTENT_FILE))
         citylife.expire(self.state, now)
         supply.deadline(self.state, citylife.day_at(now))
         continuity.advance(self.state, citylife.day_at(now))
@@ -1627,11 +1629,11 @@ class GameEngine:
             self.state.phase = "playing"
             intro = corridor.start(self.state, data, role, now)
             self._install_neighborhood(data)
-            self._install_households()
             if seasonal != "corridor":
                 intro += "\n\n" + season.start(self.state, "season450" if seasonal == "mvp" else seasonal)
             if seasonal == "mvp":
                 intro += "\n\n" + mvp.start(self.state, now)
+            self._install_households()
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
         if episode is not None:
@@ -1681,11 +1683,13 @@ class GameEngine:
         day = citylife.day_at(self._campaign_minute())
         households.install(self.state, self.streets, day)
         supply.install(self, day)
+        lunar_filters.install(self, day)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():
             return None
         view = citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+        view["filters"] = lunar_filters.view(self.state)
         if mvp.state_for(self.state):
             view.pop("incident", None)  # The older authored playtest has its own UI/actions.
         return view
@@ -1750,8 +1754,11 @@ class GameEngine:
         arrival = progress["stage"] == "arrived"
         day = view["day"] if arrival else max(0, elapsed)
         view.update(background=True, participation=progress.get("participation"), day=day, reserve=max(0, content["initial_reserve"] - day) + view["delivered"])
-        if self.state.corridor:
-            view["reserve"] = None
+        if self.state.citylife.get(lunar_filters.KEY) or self.state.corridor:
+            # The story's illustrative counter is not a second live reserve.
+            # Only the public lunar board may show the location's actual stock.
+            board = lunar_filters.view(self.state)
+            view["reserve"] = board["stock"] if board else None
         if not local or progress["stage"] not in ("briefing", "reviewed"):
             view["actions"] = []
         return view

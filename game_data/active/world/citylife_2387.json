@@ -3,6 +3,14 @@
     {"id": "public_backlog", "min_queue": 6, "headline": "Работы накопились к расчёту"},
     {"id": "repair_backlog", "skill": "engineering", "min_queue": 7, "headline": "Мастерская не успевает закрыть текущие заявки"}
   ],
+  "lunar_filters": {
+    "city": "Южнополярная колония",
+    "hub": "link",
+    "workshop": 2,
+    "reserve_target": 8,
+    "emergency_cost": 30,
+    "users": [{"zone": "arc", "site": 1}, {"zone": "link", "site": 3}, {"zone": "green", "site": 1}]
+  },
   "orbit": {
     "status": "Игровые параметры местных подрядчиков. Не утверждает историю, географию и руководство организаций.",
     "offices": [

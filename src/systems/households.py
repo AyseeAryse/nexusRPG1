@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import lifetimes, supply, district_incidents
+from . import lifetimes, supply, lunar_filters, district_incidents
 
 DAY = 1440
 BLOCK = 5
@@ -158,6 +158,7 @@ def settle(area, zone, block, decision=None):
             + h["rent"]
             + h.pop("meal_reserve", 0)
             - h.pop("meal_credit", 0)
+            + h.pop("filter_emergency", 0)
             - h.pop("filter_credit", 0)
             + rng.randrange(6) * 20
             - 90 * (winner == 0)
@@ -283,7 +284,7 @@ def regional_feed(state):
     ).get("reports", [])
 
 
-def advance(state, catalog, now, day, expire):
+def advance(state, catalog, now, day, expire, shipment_content=None):
     mem = state.citylife
     if "districts" not in mem:
         return
@@ -304,12 +305,22 @@ def advance(state, catalog, now, day, expire):
         industry = mem["districts"].get("ind")
         industry_vote = council(industry, block) if industry is not None and state.orbit else None
         food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
+        filter_ledger = mem.get(lunar_filters.KEY)
+        filter_hub = filter_ledger["hub"] if filter_ledger else None
+        filter_vote = council(mem["districts"][filter_hub], block) if filter_hub else None
+        lunar_filters.settle(state, stamp, block, shipment_content, extra_shift=bool(filter_vote and filter_vote[0] == 1))
         lifetimes.drift(state, stamp)
         for zone in catalog.values():
             area = district(state, zone)
-            settle(area, zone, block, industry_vote if zone["key"] == "ind" else None)
-            district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
-                                    supply.preparation_site(state, zone))
+            decision = industry_vote if zone["key"] == "ind" else filter_vote if zone["key"] == filter_hub else None
+            settle(area, zone, block, decision)
+            filter_site = lunar_filters.preparation_site(state, zone)
+            if filter_site is None:
+                district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
+                                        supply.preparation_site(state, zone))
+            else:
+                district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
+                                        filter_site, subject="filters")
         regional_orders(state, catalog, block)
         mem["blocks"] = block
         if food_report:
@@ -323,6 +334,10 @@ def advance(state, catalog, now, day, expire):
                 # Record only an incident the player encountered; the world's
                 # public board remains correct for all other districts.
                 from . import continuity
+                if old.get("subject") == "filters" and old.get("choice") and filter_ledger and filter_ledger["reports"]:
+                    latest = filter_ledger["reports"][-1]
+                    if latest["block"] == block:
+                        receipt += f" Сверка фильтров: восстановлено {latest['repaired']}; отложено замен {len(latest['unserved'])}."
                 continuity.record(state, stamp, receipt, "district_result")
     guest = mem.get("guest")
     if guest and (
