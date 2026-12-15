@@ -77,7 +77,8 @@ def advance(state, now):
         m["arrived"] = True
         m["filters"] = 6 - int(m["emergency"])
         m["revision"] += 1
-    mvp_case.advance(state.corridor, m, now)
+    if mvp_case.advance(state.corridor, m, now):
+        m["revision"] += 1
     if today >= 31 and m["month"] is None:
         m["month"] = {
             k: m[k] for k in ("arrival_day", "filters", "trust", "households_helped",

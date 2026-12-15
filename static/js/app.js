@@ -1821,6 +1821,7 @@ async function renderQuestsPanel(container) {
                 const story = add(container,'section','','quest-item');
                 add(story,'h3',m.followup.title,'panel-section-title');
                 add(story,'p',m.followup.note);
+                if (m.followup.issuance) add(story,'p',m.followup.issuance.note);
             }
             const history = add(container,'section','','quest-item');
             add(history,'h3','События района','panel-section-title');

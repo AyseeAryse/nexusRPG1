@@ -104,3 +104,80 @@ def test_05_save_before_arrival_offers_act_without_repaying_repair(game):
     opened = step(game, case.OPEN)
     assert case.OPEN not in labels(opened)
     assert opened["character"]["credits"] == credits
+
+
+def select_path(game, formal=False):
+    repair(game)
+    step(game, case.OPEN)
+    visit(game, "hall")
+    step(game, case.HOUSE)
+    if formal:
+        visit(game, "desk")
+        step(game, case.OFFICE)
+    return step(game, case.FORMAL if formal else case.INFORMAL)
+
+
+def to_day(game, day):
+    v = game[0].engine.get_full_state()
+    while v["mvp"]["day"] < day:
+        v = step(game, mvp.WAIT)
+    return v
+
+
+@pytest.mark.parametrize("carry", [True, False])
+def test_neighborhood_issue_uses_real_stock_only_on_collection(game, carry):
+    select_path(game)
+    v = to_day(game, 6)
+    before = game[0].engine.state.corridor["mvp"]
+    assert before["filters"] == 6
+    assert v["mvp"]["followup"]["issuance"]["status"] == "at_depot"
+    assert case.HANDOVER not in labels(v)
+    assert "error" in response(game, case.HANDOVER)
+    v = visit(game, "depot")
+    v = reload(game)
+    if carry:
+        assert case.HANDOVER in labels(v)
+        v = step(game, case.HANDOVER)
+        assert v["mvp"]["followup"]["issuance"]["status"] == "by_player"
+        assert "error" in response(game, case.HANDOVER)
+        assert game[0].engine.state.corridor["mvp"]["filters"] == 5
+    v = to_day(game, 7)
+    expected = "by_player" if carry else "by_neighbors"
+    assert v["mvp"]["followup"]["issuance"]["status"] == expected
+    assert case.HANDOVER not in labels(v)
+    assert reload(game)["mvp"]["followup"]["issuance"]["status"] == expected
+    assert game[0].engine.state.corridor["mvp"]["filters"] == 5
+    assert sum("Восьмой дом ·" in entry for entry in v["corridor"]["journal"]) == 2
+
+
+def test_bureau_reserves_one_on_arrival_without_collecting_optional_reply(game):
+    v = select_path(game, formal=True)
+    assert "issuance" not in v["mvp"]["followup"]
+    to_day(game, 5)
+    reload(game)
+    v = to_day(game, 6)
+    assert v["mvp"]["followup"]["issuance"]["status"] == "at_office"
+    assert not v["mvp"]["followup"]["read_reply"]
+    assert game[0].engine.state.corridor["mvp"]["filters"] == 5
+    assert "error" in response(game, case.HANDOVER)
+    reload(game)
+    v = to_day(game, 7)
+    assert v["mvp"]["followup"]["issuance"]["status"] == "by_office"
+    assert v["mvp"]["shipment_arrived"]
+    assert game[0].engine.state.corridor["mvp"]["filters"] == 5
+    assert reload(game)["mvp"]["followup"]["issuance"]["status"] == "by_office"
+    assert game[0].engine.state.corridor["mvp"]["filters"] == 5
+
+
+def test_06_committed_save_can_catch_up_with_single_allocation(game):
+    select_path(game, formal=True)
+    run = game[0].engine.state.corridor
+    shipment = run["mvp"]
+    shipment["arrived"] = True
+    shipment["filters"] = 6
+    minute = shipment["start"] + 6 * mvp.DAY
+    assert case.advance(run, shipment, minute)
+    assert shipment["followup"]["issuance"] == "by_office"
+    assert shipment["filters"] == 5
+    assert not case.advance(run, shipment, minute)
+    assert shipment["filters"] == 5

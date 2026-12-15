@@ -15,7 +15,17 @@ FORMAL = "Внести расхождение в журнал бюро"
 DROP = "Не брать эту строку на себя"
 REPLY_HOUSE = "Забрать ответ Хару"
 REPLY_OFFICE = "Забрать выписку Кэна"
-VERBS = (OPEN, HOUSE, OFFICE, INFORMAL, FORMAL, DROP, REPLY_HOUSE, REPLY_OFFICE)
+HANDOVER = "Отнести коробку в восьмой дом"
+VERBS = (OPEN, HOUSE, OFFICE, INFORMAL, FORMAL, DROP, REPLY_HOUSE, REPLY_OFFICE, HANDOVER)
+HANDOVER_MINUTES = 35
+ISSUE = {
+    "at_depot": "Коробка для тамбура ещё на весовой. Можешь отнести её сегодня; если не пойдёшь, завтра заберут соседи.",
+    "at_office": "Кэн сверил адрес и отложил одну коробку. До утреннего обхода она в резерве бюро; из общего остатка её уже не выдадут.",
+    "by_player": "Коробка в восьмом доме. Ты передал её жильцам лично; отмечать выдачу в бюро не потребовалось.",
+    "by_neighbors": "Соседи сами забрали коробку с весовой утром и доставили её к тамбуру восьмого дома.",
+    "by_office": "Смена бюро передала отложенную коробку по адресу из выписки. Фамилий жильцов никто не записывал.",
+}
+
 HOOK = (
     "К наряду прикреплено сообщение Дзюна: «С двумя заявками всё. "
     "Но смотри: кто-то вписал третью строку, а места для адреса так и не заполнил»."
@@ -26,7 +36,7 @@ HINTS = {
     "investigate": "Хару знает, чей это запрос. Кэн может проверить, почему его нет в официальной очереди.",
     "house": "Хару оставит копию у себя. Соседи увидят, что строка не потеряна; официальная очередь не изменится.",
     "office": "Кэн подтвердил лишнюю строку, но без подтверждения от Хару он не знает, к какому запросу она относится.",
-    "both": "Ты знаешь, чей это запрос и чего нет в реестре. Копию можно оставить у Хару или подать в бюро. Срок поставки прежний.",
+    "both": "Ты знаешь, чей это запрос и чего нет в реестре. Если оставить копию у Хару, жильцы заберут коробку сами; можно помочь им с переносом. Через бюро коробка пойдёт с утренним обходом. Срок поставки прежний.",
     "local_next": "Хару ответит на следующую смену в общей прачечной.",
     "formal_next": "Кэн оставит ответ на следующую смену у окна 3.",
 }
@@ -67,13 +77,17 @@ def actions(run, shipment, now, room):
         return []
     outcome = case["outcome"]
     if outcome:
-        if case["read_reply"] or _today(shipment, now) < (case["reply_day"] or 0):
-            return []
-        if outcome == "local" and room == "hall":
-            return [(REPLY_HOUSE, 5)]
-        if outcome == "formal" and room == "desk":
-            return [(REPLY_OFFICE, 5)]
-        return []
+        available = []
+        if not case["read_reply"] and _today(shipment, now) >= (case["reply_day"] or 0):
+            if outcome == "local" and room == "hall":
+                available.append((REPLY_HOUSE, 5))
+            if outcome == "formal" and room == "desk":
+                available.append((REPLY_OFFICE, 5))
+        if (case.get("issuance") == "at_depot" and room == "depot"
+                and shipment["filters"] > 0
+                and now + HANDOVER_MINUTES < _deadline(shipment) + corridor.DAY):
+            available.append((HANDOVER, HANDOVER_MINUTES))
+        return available
     if shipment["arrived"]:
         return []
     if not case["opened"]:
@@ -117,16 +131,46 @@ def view(run, shipment, now):
                "house" if case["house"] else "office" if case["office"] else "investigate")
         note = HINTS[key]
         destinations = ["Общая прачечная", "Окно 3"]
+    issuance = case.get("issuance")
+    if issuance == "at_depot":
+        destinations = ["Весовая", *destinations]
     return {"title": TITLE, "note": note, "outcome": outcome,
-            "destinations": destinations, "read_reply": case["read_reply"]}
+            "destinations": destinations, "read_reply": case["read_reply"],
+            **({"issuance": {"status": issuance, "note": ISSUE[issuance]}} if issuance else {})}
+
+
+def _issue(run, case, state):
+    case["issuance"] = state
+    corridor.record(run, f"Восьмой дом · {ISSUE[state]}")
 
 
 def advance(run, shipment, now):
     case = shipment.get("followup")
-    if not case or case["outcome"] or now < _deadline(shipment):
-        return
-    case["outcome"] = "expired"
-    corridor.record(run, f"{TITLE} · {RESULTS['expired']}")
+    if not case or now < _deadline(shipment):
+        return False
+    if not case["outcome"]:
+        case["outcome"] = "expired"
+        corridor.record(run, f"{TITLE} · {RESULTS['expired']}")
+        return True
+    outcome = case["outcome"]
+    if not shipment["arrived"] or outcome not in ("local", "formal"):
+        return False
+    changed = False
+    if not case.get("issuance") and shipment["filters"] > 0:
+        first = "at_depot" if outcome == "local" else "at_office"
+        if first == "at_office":
+            shipment["filters"] -= 1
+        _issue(run, case, first)
+        changed = True
+    if now >= _deadline(shipment) + corridor.DAY:
+        if case.get("issuance") == "at_depot" and shipment["filters"] > 0:
+            shipment["filters"] -= 1
+            _issue(run, case, "by_neighbors")
+            changed = True
+        elif case.get("issuance") == "at_office":
+            _issue(run, case, "by_office")
+            changed = True
+    return changed
 
 
 def apply(run, shipment, verb, now, present):
@@ -166,6 +210,15 @@ def apply(run, shipment, verb, now, present):
             "В графе для примечаний появляется адрес дома, без фамилий. "
             "Кэн оставляет копию с отметкой в лотке на следующую смену. "
             "Бюро сверит строку при выдаче, но груз по-прежнему придёт в прежний срок."
+        )
+    elif verb == HANDOVER:
+        shipment["filters"] -= 1
+        _issue(run, case, "by_player")
+        return (
+            "Ты затягиваешь ремень на коробке и несёшь её через проход между цехами. "
+            "В тамбуре восьмого дома кто-то подпёр дверь ботинком. Хару держит её, пока ты ставишь коробку. "
+            "«Завтра мне не надо отпрашиваться со смены. Оставь у стены, дальше мы сами».\n\n"
+            "Один фильтр выдан из партии. В общей очереди стало на один меньше."
         )
     elif verb == DROP:
         case["outcome"] = "leave"
