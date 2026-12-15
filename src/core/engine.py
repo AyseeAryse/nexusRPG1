@@ -2,6 +2,7 @@
 Game Engine - Core game state, mechanics, AI GM orchestration.
 """
 import json
+import zlib
 import os
 import random
 import re
@@ -25,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -200,7 +201,7 @@ class GameState:
         # preserve their exact opening positions and full event history.
         s.citylife = dict(s.citylife)
         old_book = s.citylife.pop("economic_ledger", {})
-        s.economic_ledger = data.get("economic_ledger", old_book)
+        s.economic_ledger = ledger_storage.unpack(data.get("economic_ledger", old_book))
         # Older saves had planet/city/district only. Keep their city, district
         # and place intact while adding a geographic country where known.
         s.current_location = normalize_location(s.current_location)
@@ -1101,6 +1102,9 @@ class GameEngine:
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
         parts.extend(lunar_filters.prompt(self.state))
+        cargo_news = market_network.feed(self.state)
+        if cargo_news:
+            parts.append("Подтверждённый грузовой бюллетень: " + cargo_news[-1]["text"])
         regional = households.regional_feed(self.state)
         if regional:
             parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])
@@ -1786,6 +1790,13 @@ class GameEngine:
         households.install(self.state, self.streets, day)
         supply.install(self, day)
         lunar_filters.install(self, day)
+        if self.state.orbit and self.state.citylife.get(lunar_filters.KEY):
+            spec = self.kb.get_file(market_network.FILE)
+            atlas = self.kb.get_file(corridor.FILE) or {}
+            site = atlas.get("rooms", {}).get(spec["terminal_site"]) if spec else None
+            market_network.install(self.state, spec, site, day)
+            if self.state.citylife.get(market_network.KEY):
+                household_charges.install(self.state)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():
@@ -2063,6 +2074,7 @@ class GameEngine:
             "v7_ship": self.ship.to_dict(),
             "v7_property": self.property.to_dict(),
         }
+        save_data["state"]["economic_ledger"] = ledger_storage.pack(self.state.economic_ledger)
         temporary = None
         try:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.saves_dir, delete=False) as f:
@@ -2082,7 +2094,10 @@ class GameEngine:
             return {"error": f"Сохранение '{slot_name}' не найдено"}
         with open(filepath, "r", encoding="utf-8") as f:
             save_data = json.load(f)
-        restored_state = GameState.from_dict(save_data["state"])
+        try:
+            restored_state = GameState.from_dict(save_data["state"])
+        except (ValueError, TypeError, KeyError, zlib.error):
+            return {"error": "Сохранение не загружено: повреждён журнал или данные кампании."}
         self._reset_campaign()
         self.state = restored_state
         heir_freight.restore_books(self.state)

@@ -1,7 +1,7 @@
 import json
 from copy import deepcopy
 
-from src.systems import charter_budget as charter, economic_ledger as ledger, lunar_filters
+from src.systems import charter_budget as charter, economic_ledger as ledger, lunar_filters, market_network
 from src.systems import polar_procurement as polar, ration_finance as ration, supply
 from tests.test_corridor import game  # noqa: F401
 from tests.test_heir_freight import start
@@ -13,6 +13,7 @@ def test_90_days_missed_contribution_and_restricted_reallocation(game):
     assert client.post("/api/character/create", json={"origin": heir_freight.ORIGIN, "age": 27}).status_code == 200
     api.engine.state.id = "econ03-charter-2387"
     assert client.post("/api/game/start", json={"name": "Рэй"}).status_code == 200
+    api.engine.state.citylife[market_network.KEY]["policy"]["activation_days"] = 365
     assert client.post("/api/save", json={"slot_name": "before-policy"}).get_json()["success"]
     arms = {}
     for name, held, approvals in (

@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import district_incidents, lifetimes, lunar_filters, ration_finance, supply
+from . import district_incidents, household_charges, lifetimes, lunar_filters, market_network, ration_finance, supply
 
 DAY = 1440
 BLOCK = 5
@@ -140,7 +140,11 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
             lost=0,
         )
     tracked_food = finance_state and zone["key"] == "ind" and ration_finance.active(finance_state)
-    meal_paid = meal_arrears = 0
+    commerce = market_network.active(finance_state, stamp) if finance_state and stamp is not None else None
+    polar_users = finance_state.citylife.get(lunar_filters.KEY, {}).get("users", ()) if commerce else ()
+    tracked_filters = any(u["zone"] == zone["key"] for u in polar_users)
+    meal_paid = meal_arrears = kitchen_paid = kitchen_arrears = filter_paid = filter_arrears = 0
+    maintenance_paid = maintenance_arrears = 0
     for n, h in enumerate(homes):
         a = n // 4
         employers = (firms[a], firms[a + 2])
@@ -156,13 +160,18 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
             + 100 * extra
         )
         replacement_due = h.pop("meal_reserve", 0)
+        filter_due = h.pop("filter_emergency", 0)
+        meal_credit = h.pop("meal_credit", 0)
+        filter_credit = h.pop("filter_credit", 0)
+        food_due = h.pop("food_charge", 0)
+        upkeep_due = h.pop("filter_charge", 0)
         expenses = (
             690
             + h["rent"]
             + replacement_due
-            - h.pop("meal_credit", 0)
-            + h.pop("filter_emergency", 0)
-            - h.pop("filter_credit", 0)
+            - meal_credit
+            + filter_due
+            - filter_credit
             + rng.randrange(6) * 20
             - 90 * (winner == 0)
             - 55 * (winner == 2)
@@ -175,15 +184,37 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
         if h.get("discount", 0) > 0:
             h["discount"] -= 1
         expenses = max(0, expenses)
-        if tracked_food:
-            base_expenses = max(0, expenses - replacement_due)
+        if tracked_food or tracked_filters:
+            food_due = min(max(0, food_due - meal_credit), expenses)
+            filter_net = min(max(0, filter_due - filter_credit), expenses) if tracked_filters else 0
+            base_expenses = max(0, expenses - replacement_due - food_due - filter_net - upkeep_due)
             headroom = h["cash"] + income - base_expenses
-            paid, arrears = ration_finance.replacement(finance_state, h, f"{block}:{n}",
-                                                       stamp * DAY + 480, replacement_due, headroom)
-            h["cash"] = headroom - paid
-            h["meal_arrears"] = arrears
-            meal_paid += paid
-            meal_arrears += arrears
+            if tracked_food:
+                paid, arrears = ration_finance.replacement(finance_state, h, f"{block}:{n}",
+                                                           stamp * DAY + 480, replacement_due, headroom)
+                headroom -= paid
+                h["meal_arrears"] = arrears
+                meal_paid += paid
+                meal_arrears += arrears
+                if commerce:
+                    paid, arrears = household_charges.collect(finance_state, zone["key"], n, h,
+                                                              "food", food_due, headroom, block, stamp)
+                    headroom -= paid
+                    kitchen_paid += paid
+                    kitchen_arrears += arrears
+            if tracked_filters:
+                paid, arrears = household_charges.collect(finance_state, zone["key"], n, h,
+                                                          "filters", filter_net, headroom, block, stamp)
+                headroom -= paid
+                filter_paid += paid
+                filter_arrears += arrears
+                if upkeep_due or h.get("service_debts", {}).get("maintenance"):
+                    paid, arrears = household_charges.collect(finance_state, zone["key"], n, h,
+                                                              "maintenance", upkeep_due, headroom, block, stamp)
+                    headroom -= paid
+                    maintenance_paid += paid
+                    maintenance_arrears += arrears
+            h["cash"] = headroom
         else:
             h["cash"] += income - expenses
         h["earnings"], h["expenses"] = income, expenses
@@ -256,7 +287,11 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
     area["bulletin"] = (area["bulletin"] + [text])[-4:]
 
     if tracked_food:
-        area["meal_settlement"] = {"paid": meal_paid, "arrears": meal_arrears}
+        area["meal_settlement"] = {"paid": meal_paid, "arrears": meal_arrears,
+                                   "kitchen_paid": kitchen_paid, "kitchen_arrears": kitchen_arrears}
+    if tracked_filters:
+        area["filter_settlement"] = {"paid": filter_paid, "arrears": filter_arrears,
+                                     "maintenance_paid": maintenance_paid, "maintenance_arrears": maintenance_arrears}
 
 
 def regional_orders(state, catalog, block):
@@ -320,8 +355,10 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
         supply.deadline(state, stamp)
         industry = mem["districts"].get("ind")
         industry_vote = council(industry, block) if industry is not None and state.orbit else None
-        food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
         filter_ledger = mem.get(lunar_filters.KEY)
+        market_network.begin(state, stamp, filter_ledger["stock"] if filter_ledger else None)
+        food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
+        market_network.close(state, stamp)
         filter_hub = filter_ledger["hub"] if filter_ledger else None
         filter_vote = council(mem["districts"][filter_hub], block) if filter_hub else None
         lunar_filters.settle(state, stamp, block, shipment_content, extra_shift=bool(filter_vote and filter_vote[0] == 1))
@@ -337,6 +374,14 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
             else:
                 district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
                                         filter_site, subject="filters")
+        if filter_ledger and filter_ledger["reports"] and filter_ledger["reports"][-1]["block"] == block:
+            bills = [mem["districts"][u["zone"]].get("filter_settlement") for u in filter_ledger["users"]]
+            if all(bills):
+                filter_ledger["reports"][-1].update(
+                    household_paid=sum(x["paid"] for x in bills),
+                    household_arrears=sum(x["arrears"] for x in bills),
+                    maintenance_paid=sum(x["maintenance_paid"] for x in bills),
+                    maintenance_arrears=sum(x["maintenance_arrears"] for x in bills))
         regional_orders(state, catalog, block)
         mem["blocks"] = block
         if food_report:

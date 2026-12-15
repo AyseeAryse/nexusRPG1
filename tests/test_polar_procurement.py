@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from src.systems import academic, economic_ledger as ledger, lunar_filters, polar_procurement as polar
+from src.systems import academic, economic_ledger as ledger, lunar_filters, market_network, polar_procurement as polar
 from tests.test_corridor import game  # noqa: F401
 from tests.test_heir_freight import start
 
@@ -18,6 +18,7 @@ def snap(game):
 def test_90_days_world_funds_base_freight_and_repairs_without_hero(game):
     api, client, model, paths = game
     assert start(game, explicit=False).status_code == 200
+    api.engine.state.citylife[market_network.KEY]["policy"]["activation_days"] = 365
     start_cash = api.engine.state.character["credits"]
     assert client.post("/api/save", json={"slot_name": "opening"}).get_json()["success"]
     initial, opened, initial_stock = snap(game)

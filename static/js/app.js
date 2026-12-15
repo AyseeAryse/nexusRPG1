@@ -1891,10 +1891,32 @@ async function renderWorldPanel(container) {
             ['Районная доска', data.district_news],
             ['Хозяйственная сводка Нью-Токио', data.supply_news],
             ['Резерв фильтров · Южнополярная колония', data.filter_news],
+            ['Грузовой бюллетень · Доки Сектора 7', data.cargo_news],
             ['Региональный бюллетень', data.regional_news],
         ];
-        if (!html && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
+        if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        if (data.market) {
+            const market = data.market;
+            const card = document.createElement('div');
+            card.className = 'world-market';
+            const title = document.createElement('strong');
+            title.textContent = 'Грузовое окно · сверка на день ' + market.window;
+            card.append(title);
+            const status = document.createElement('p');
+            status.textContent = market.limit ? 'Обработка: ' + market.used + ' из ' + market.limit + ' грузовых мест'
+                : 'Смена закрыта. Новые партии ждут обработки.';
+            card.append(status);
+            if (market.local) {
+                const stock = document.createElement('p');
+                stock.textContent = market.local.label + ' · на складе: ' + market.local.stock;
+                const tariff = market.local.tariff_change;
+                if (!market.local.stock && Number.isInteger(tariff)) stock.textContent += ' · нет в продаже';
+                else if (Number.isInteger(tariff)) stock.textContent += ' · к базовой цене: ' + (tariff > 0 ? '+' : '') + tariff + '%';
+                card.append(stock);
+            }
+            container.prepend(card);
+        }
         for (const [heading, rows] of verified) {
             if (!rows?.length) continue;
             const local = document.createElement('section');
@@ -1906,7 +1928,8 @@ async function renderWorldPanel(container) {
                 item.textContent = entry.text;
                 local.append(item);
             }
-            container.prepend(local);
+            if (data.market) container.querySelector('.world-market').after(local);
+            else container.prepend(local);
         }
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }

@@ -13,7 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters
+from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters, market_network
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -790,6 +790,8 @@ def api_world():
         "district_news": (street.get("incident") or {}).get("receipts", []),
         "supply_news": supply.feed(engine.state),
         "filter_news": lunar_filters.feed(engine.state),
+        "cargo_news": market_network.feed(engine.state),
+        "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
         "regional_news": households.regional_feed(engine.state),
         "news_history": engine.state.world_sim.news_history[-5:],
         "price_modifier": engine.state.world_sim.price_modifier,
