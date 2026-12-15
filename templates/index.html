@@ -40,6 +40,7 @@
             <div id="menu-ai-status" class="ai-status">Проверка AI...</div>
             <div class="menu-buttons">
                 <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-lg btn-block" onclick="beginNewGame('academic_authorship')">Учебный старт · Кому принадлежит работа?</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
                     <summary>Нью-Токио · Жизнь района</summary>
@@ -356,6 +357,15 @@
                 <div id="side-panel-content" class="side-panel-content"></div>
             </div>
         </div>
+
+        <section id="academic-panel" class="shipment-panel hidden" aria-label="Учебное слушание">
+            <div class="shipment-summary" aria-live="polite">
+                <strong id="academic-title"></strong>
+                <span id="academic-status"></span>
+                <span id="academic-document"></span>
+            </div>
+            <div id="academic-choices" class="shipment-choices"></div>
+        </section>
 
         <section id="shipment-panel" class="shipment-panel hidden" aria-label="Критическая партия">
             <div class="shipment-summary" aria-live="polite">

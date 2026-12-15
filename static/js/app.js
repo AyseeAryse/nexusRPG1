@@ -82,7 +82,7 @@ function beginNewGame(episode = null) {
     const mode = document.getElementById('season-mode').value;
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
     const roles = { 'corridor/home': 'Житель', 'corridor/city': 'Служащий', 'corridor/tech': 'Техник' };
-    setText('creation-intro', roles[episode] ? 'Нью-Токио · ' + roles[episode] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-intro', episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : roles[episode] ? 'Нью-Токио · ' + roles[episode] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
     showScreen('char-create');
 }
 
@@ -120,7 +120,7 @@ async function bootSequence() {
             progress = 100;
         } else {
             addBootLine(status, `[AI]  ⚠ AI не подключен: ${data.ai.hint || data.ai.status}`, 'warn');
-            addBootLine(status, '[AI]  «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
+            addBootLine(status, '[AI]  «Учебный старт», «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
             progress = 90;
         }
         bar.style.width = progress + '%';
@@ -157,7 +157,7 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'Без модели доступны «Жизнь района» и «Критическая партия».';
+            el.textContent = 'Без модели доступны «Учебный старт», «Жизнь района» и «Критическая партия».';
             el.className = 'ai-status offline';
         }
     } catch {
@@ -901,7 +901,7 @@ async function deleteSave(slotName) {
 // GAMEPLAY — FIXED: error handling, AI errors shown nicely
 // ============================================================
 
-async function sendAction(text = null) {
+async function sendAction(text = null, display = null) {
     if (isSending) return;
     const input = document.getElementById('player-input');
     const action = (text ?? input.value).trim();
@@ -910,7 +910,7 @@ async function sendAction(text = null) {
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action, 'player');
+    addNarrativeMessage(display ?? action, 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
@@ -1195,9 +1195,41 @@ function updateGameUI(state) {
     setText('xp-text', `${c.xp || 0}/${c.xp_next || 1000}`);
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
+    renderAcademic(state.academic_case);
     renderDistrict(state.corridor);
     renderCity(state.citylife);
     renderDesk(state);
+}
+
+function renderAcademic(caseView) {
+    const panel = document.getElementById('academic-panel');
+    const choices = document.getElementById('academic-choices');
+    panel.classList.toggle('hidden', !caseView);
+    choices.replaceChildren();
+    if (!caseView) return;
+    setText('academic-title', caseView.title);
+    let status = caseView.hearing_closed ? 'Слушание завершено.' : 'Слушание ещё не прошло.';
+    if (caseView.role === 'trainee') {
+        if (caseView.decision) {
+            status = caseView.access === 'approved'
+                ? 'Твоё авторство признано. Практика в обсерватории открыта.'
+                : 'Улика не подана. Комиссия оставила прежнюю подпись; практика закрыта.';
+            if (caseView.practical) status = 'Авторство признано · первая практика пройдена.';
+            status += ` Решение подписал: ${caseView.decision.signed_by}.`;
+        } else {
+            status = `До слушания: ${caseView.minutes_left} мин. · ${caseView.submitted ? 'Улика в деле' : 'Улика не подана'}`;
+        }
+    }
+    setText('academic-status', status);
+    setText('academic-document', caseView.evidence || '');
+    caseView.actions.forEach(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${choice.label} · ${choice.minutes} мин`;
+        button.addEventListener('click', () => sendAction(choice.action, choice.label));
+        choices.appendChild(button);
+    });
 }
 
 function renderShipmentPanel(episode) {

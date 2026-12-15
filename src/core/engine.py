@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, academic
 # V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
@@ -528,6 +528,15 @@ class GameEngine:
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
 
+        if action.strip().startswith(academic.PREFIX):
+            result = None
+            if self.state.phase == "playing" and not self.combat_engine.in_combat:
+                result = academic.act(self.state, self._campaign_minute(), action.strip())
+            if not result:
+                return {"immediate": {"error": "Действие уже недоступно: проверь время, адрес и документы.", "game_state": self._get_client_state()}}
+            self.state.conversation_history.append({"role": "user", "content": action.strip().rsplit(" [", 1)[0]})
+            return {"immediate": self._finish_timed_action(action.strip(), *result)}
+
         if action.strip().startswith(engineer_job.PREFIX):
             result = None
             if self.state.phase == "playing" and not self.combat_engine.in_combat:
@@ -884,6 +893,7 @@ class GameEngine:
         loc = self.state.current_location
         kb_context = self.kb.get_relevant_context(action, max_tokens=1200)
         wc = self.state.world_context  # world sim tick results
+        academic_case = academic.view(self.state, self._campaign_minute())
 
         # ─── CORE IDENTITY (always included, ~400 chars) ───
         parts = [
@@ -903,6 +913,16 @@ class GameEngine:
             "ЗАПРЕЩЕНО: короткие ответы менее 3 абзацев, сухие описания, безымянные NPC, мысли/чувства игрока, повтор вариантов.",
             "",
         ]
+
+        if academic_case and academic_case["role"] == "trainee":
+            parts.append("## Слушание: «Кому принадлежит работа?»")
+            parts.append("Не выдумывай новые документы, решения комиссии, права на практику или результаты действий по делу. "
+                         "Для дела действуют только кнопки и приведённые факты.")
+            parts.append(f"Осталось минут: {academic_case['minutes_left']}. "
+                         f"Улика подана: {'да' if academic_case['submitted'] else 'нет'}. "
+                         f"Допуск: {academic_case['access'] or 'слушание не завершено'}.")
+            if academic_case["evidence"]:
+                parts.append("Известный герою документ: " + academic_case["evidence"])
 
         # ─── WORLD CONTEXT (conditional, ~200 chars) ───
         if wc:
@@ -1431,6 +1451,7 @@ class GameEngine:
         citylife.expire(self.state, now)
         continuity.advance(self.state, citylife.day_at(now))
         engineer_job.expire(self.state, now)
+        academic.advance(self.state, now)
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
@@ -1485,6 +1506,7 @@ class GameEngine:
             "critical_shipment": self._critical_shipment_view(),
             "corridor": self._corridor_view(),
             "citylife": self._city_view(),
+            "academic_case": academic.view(self.state, self._campaign_minute()),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
             "dispatch": self.state.citylife.get("dispatch", ""),
         }
@@ -1513,6 +1535,18 @@ class GameEngine:
             self._install_households()
             if seasonal != "corridor":
                 intro += "\n\n" + season.start(self.state, seasonal)
+            self.state.conversation_history.append({"role": "assistant", "content": intro})
+            return {"narrative": intro, "game_state": self._get_client_state()}
+        if episode == academic.EPISODE:
+            now = self._campaign_minute()
+            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now)
+            if not intro:
+                return {"error": "Данные учебной программы не установлены."}
+            self.state.character["name"] = character_name
+            self.state.phase = "playing"
+            self._install_households()
+            if self.kb.get_file(critical_shipment.CONTENT_FILE):
+                self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
         if episode is not None:
