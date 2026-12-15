@@ -8,21 +8,26 @@ function setSkin(value) {
     const current = ['paper','orbit','pulse'].includes(value) ? value : 'orbit';
     document.documentElement.dataset.skin = current;
     document.querySelectorAll('.skin').forEach(select => { select.value = current; });
-    try { localStorage.setItem('nexus.layout', current); } catch {}
+    try { localStorage.setItem('nexus.orbit.layout', current); } catch {}
 }
 
 function renderDesk(state) {
     const c = state.character, loc = state.location || {}, run = state.corridor, street = state.citylife;
+    const chapter = state.ghetto;
     const s = run?.season, b = s?.budget;
     const info = document.getElementById('today-info');
     const game = document.getElementById('screen-game');
-    game.classList.toggle('solo',!run && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
+    game.classList.toggle('solo',!chapter && !run && !state.orbit && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
     setText('monogram',(c.name || '?').trim().slice(0,1).toUpperCase());
     setText('game-char-class',(c.specialization_name || c.origin_name || 'Герой') + ' · ур. ' + c.level);
     setText('scene-context',[loc.planet,loc.city,run && 'День ' + run.day].filter(Boolean).join('   /   '));
-    setText('scene-title',loc.place?.split(' › ').pop() || loc.district || loc.city || 'История');
+    const roomTitle = loc.place?.split(' › ').pop() || loc.district || loc.city || 'История';
+    setText('scene-title', chapter?.title || state.mvp?.title || roomTitle);
+    if (chapter) setText('scene-context', [loc.city,roomTitle].filter(Boolean).join(' / '));
+    if (state.mvp) setText('scene-context', [loc.city, roomTitle, 'День ' + run.day].filter(Boolean).join(' / '));
     document.getElementById('game-location').title = document.getElementById('game-location').textContent;
     info.replaceChildren();
+    renderConnections(state);
     function add(tag,text,css) {
         const node = document.createElement(tag);
         node.textContent = text;
@@ -31,6 +36,52 @@ function renderDesk(state) {
         return node;
     }
     add('div',run ? 'Сегодня   /   ' + run.day + (s && run.day<=90 ? ' из 90' : '') : 'Сегодня', 'eyebrow');
+    const mvp = state.mvp;
+    renderDesktop(state);
+    const desk = document.getElementById('today');
+    desk.classList.toggle('desk-focus', Boolean(mvp || chapter));
+    if (chapter) desk.classList.remove('desk-expand');
+    const more = document.getElementById('extra-desk-toggle');
+    more.classList.toggle('hidden', !mvp);
+    more.onclick = () => more.setAttribute('aria-expanded', String(desk.classList.toggle('desk-expand')));
+    renderMvpChoices(mvp || chapter);
+    if (chapter) {
+        add('strong',chapter.status,'order-title');
+        add('p',chapter.note);
+        if (chapter.relationship) add('p',chapter.relationship);
+        if (chapter.destination) {
+            const map = add('button','Показать место на карте','desktop-counter');
+            map.type = 'button';
+            map.onclick = () => togglePanel('map',chapter.destination);
+        }
+        return;
+    }
+    if (mvp) {
+        add('strong', mvp.title, 'order-title');
+        add('p', mvp.status);
+        add('p', mvp.note);
+        for (const chapter of [mvp.followup, mvp.school?.dispatch || mvp.school].filter(Boolean)) {
+            const story = add('section', '', 'mvp-followup');
+            story.append(desktopElement('strong', chapter.title), desktopElement('p', chapter.note));
+            if (chapter.issuance) story.append(desktopElement('p', chapter.issuance.note, 'mvp-issuance'));
+            if (chapter.destinations.length) {
+                const map = desktopElement('button', 'На карте: ' + chapter.destinations.join(' / '), 'desktop-counter');
+                map.type = 'button';
+                map.onclick = () => togglePanel('map');
+                story.append(map);
+            }
+        }
+        if (b) add('small', 'К утру −' + b.next + ' ₡' + (b.debt ? ' · долг ' + b.debt + ' ₡' : ''));
+        if (mvp.source) {
+            const sources = add('details', '');
+            const summary = document.createElement('summary');
+            summary.textContent = 'Источник и полномочия';
+            const fact = document.createElement('p');
+            fact.textContent = mvp.source + ' ' + mvp.scope;
+            sources.append(summary, fact);
+        }
+        return;
+    }
     const task = street?.task || run?.neighborhood?.task;
     const order = state.work_order;
     if (order) {
@@ -127,7 +178,199 @@ document.querySelectorAll('[data-mark]').forEach(button=>{
 const drawing = skyline();
 document.querySelectorAll('.horizon').forEach(el => {el.innerHTML = drawing;});
 document.querySelectorAll('.skin').forEach(el=>el.onchange=()=>setSkin(el.value));
-try { setSkin(localStorage.getItem('nexus.layout')); } catch { setSkin('orbit'); }
+try { setSkin(localStorage.getItem('nexus.orbit.layout')); } catch { setSkin('orbit'); }
 document.addEventListener('keydown',event=>{
     if (event.key==='Escape') { drawer(false); closeSidePanel(); }
 });
+
+function offerIntent(message, labels) {
+    for (const label of labels) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn intent-option';
+        button.textContent = label.replace(/^(Орбита|Город|Район|Поставка) · /, '').replace(/ · №\d+$/, '');
+        button.onclick = () => sendAction(label);
+        message.append(button);
+    }
+    scrollNarrative();
+}
+
+function renderConnections(state) {
+    const v = state.orbit;
+    const links = document.getElementById('links-body');
+    const trade = document.getElementById('trade-body');
+    links.replaceChildren();
+    trade.replaceChildren();
+    for (const panel of [links, trade]) panel.parentElement.classList.toggle('hidden', !v);
+    if (!v) return;
+
+    function line(parent, tag, text, cls = '') {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        element.className = cls;
+        parent.append(element);
+        return element;
+    }
+    function actions(parent, section) {
+        for (const a of v.actions.filter(a => a.section === section)) {
+            const button = line(parent, 'button', a.title + ' · ' + a.minutes + ' мин', 'btn btn-sm');
+            button.dataset.op = a.op;
+            button.onclick = () => sendAction(a.label);
+            if (a.hint) line(parent, 'small', a.hint);
+        }
+    }
+    v.bio.forEach((text, i) => line(links, i ? 'p' : 'strong', text));
+    actions(links, 'bio');
+    if (v.history.length) {
+        const history = line(links, 'details', '');
+        line(history, 'summary', 'Что помнит герой');
+        v.history.forEach(text => line(history, 'p', text));
+    }
+    line(links, 'small', v.tone, 'voice-note');
+    setText('trade-badge', v.stock == null ? '' : ' · ' + v.stock + ' шт.');
+    line(trade,'strong',v.headline);
+    if (v.stock == null) return;
+    const bar = line(trade, 'meter', '');
+    bar.max = Math.max(v.stock, 16);
+    bar.low = 4;
+    bar.high = 10;
+    bar.optimum = bar.max;
+    bar.value = v.stock;
+    bar.setAttribute('aria-label', 'Запас рационов');
+    line(trade,'p', v.market);
+    line(trade,'p', v.shipment, 'cargo-note');
+    for (const g of v.groups) line(trade, 'p', g);
+    actions(trade, 'trade');
+    if (v.reports?.length) {
+        const book = line(trade, 'section', '', 'supply-records');
+        line(book, 'h4', 'Последняя сверка · подтверждено');
+        const latest = v.reports.at(-1);
+        line(book, 'p', latest.text);
+        line(book, 'small', latest.source + ' · расчёт №' + latest.period);
+        const scene = line(book, 'button', 'Сцена у доски поставок', 'btn btn-sm');
+        scene.onclick = () => sendAction('Сцена у доски поставок');
+        if (v.reports.length > 1) {
+            const archive = line(book, 'details', '');
+            line(archive, 'summary', 'Предыдущие сверки');
+            v.reports.slice(0, -1).reverse().forEach(row => line(archive, 'p', '№' + row.period + ' · ' + row.text));
+        }
+    }
+    if (v.news.length) {
+        line(trade, 'h4', 'Объявления подрядчиков');
+        [...v.news].reverse().forEach(text => line(trade, 'p', text));
+    }
+    line(trade,'small',v.longhaul);
+    const skip = state.citylife?.actions.find(a => a.op === 'skip');
+    if (skip) {
+        const btn = line(trade, 'button', 'До расчёта района · без работы', 'btn btn-sm');
+        btn.onclick = () => sendAction(skip.label);
+        line(trade,'small','Пройдут игровые дни. Счета и сроки действуют.');
+    }
+}
+const sections = ['links-panel','trade-panel','city-panel','district-panel'].map(id => document.getElementById(id));
+for (const panel of sections) panel.addEventListener('toggle', () => {
+    if (!panel.open) return;
+    for (const other of sections) if (panel !== other) other.open = false;
+    panel.scrollIntoView({block:'nearest'});
+});
+
+
+function renderMvpChoices(view) {
+    const box = document.getElementById('mvp-options');
+    box.classList.toggle('hidden', !view);
+    if (!view) { box.replaceChildren(); return; }
+    function show(options, title) {
+        currentDesktopChoices = options;
+        box.replaceChildren();
+        const header = document.createElement('div');
+        header.className = 'eyebrow';
+        header.textContent = title;
+        box.append(header);
+        const row = document.createElement('div');
+        row.className = 'mvp-choice-row';
+        box.append(row);
+        const add = (label, click) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'quick-btn';
+            b.textContent = label;
+            b.onclick = click;
+            row.append(b);
+            return b;
+        };
+        options.forEach((a, index) => {
+            const b = add('', () => sendAction(a.label));
+            b.classList.add('desktop-choice');
+            b.append(desktopElement('kbd', String(index+1)), desktopElement('span', a.title));
+            const cost = [desktopMinutes(a.minutes), a.price ? '−' + a.price + ' ₡' : ''].filter(Boolean).join(' · ');
+            b.append(desktopElement('small', cost));
+        });
+        if (view.actions.length && !gameState?.ghetto) add('Подсказка ИИ', async function event() {
+            this.disabled = true;
+            const expected = gameState?.mvp;
+            try {
+                const resp = await fetch('/api/mvp/options', {method:'POST'});
+                const data = await resp.json();
+                if (expected === gameState?.mvp) show(data.options?.length ? data.options : view.actions,
+                    data.source === 'ai' ? 'Варианты от ведущего' : 'Доступные действия · ИИ не дал подсказку');
+            } catch {
+                if (expected === gameState?.mvp) show(view.actions, 'Доступные действия · ИИ не ответил');
+            }
+        });
+    }
+    show(view.actions, 'Что можно сделать');
+}
+
+const districtPlan = {
+    flat:[.13,.10], hall:[.36,.10], yard:[.59,.10], cafe:[.84,.10],
+    archive:[.13,.34], desk:[.36,.34], stop:[.59,.34], waiting:[.84,.34],
+    bench:[.13,.59], porch:[.36,.59], school:[.59,.59], booth:[.84,.59],
+    depot:[.13,.84], gate:[.36,.84], dock:[.59,.84], stage:[.84,.84]
+};
+
+function drawDistrictGraph(graph) {
+    const frame = document.createElement('section');
+    frame.className = 'district-map-frame';
+    const title = document.createElement('div');
+    title.className = 'panel-section-title';
+    title.textContent = 'Индустриальный коридор · схема переходов';
+    const legend = document.createElement('p');
+    legend.className = 'map-legend';
+    legend.textContent = 'Бирюзовый — ты здесь. Контур — один доступный переход. Серый — дальше по маршруту.';
+    const plot = document.createElement('div');
+    plot.className = 'district-map';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 100 100');
+    svg.setAttribute('preserveAspectRatio','none');
+    svg.setAttribute('aria-hidden','true');
+    for (const [a,b] of graph.edges) {
+        if (!districtPlan[a] || !districtPlan[b]) continue;
+        const line = document.createElementNS(svg.namespaceURI,'line');
+        const [x,y] = districtPlan[a], [u,v] = districtPlan[b];
+        for (const [key, value] of Object.entries({x1:x,y1:y,x2:u,y2:v})) line.setAttribute(key,value*100);
+        if (a === graph.current || b === graph.current) line.classList.add('nearby');
+        svg.append(line);
+    }
+    plot.append(svg);
+    for (const n of graph.nodes) {
+        if (!districtPlan[n.id]) continue;
+        const [x,y] = districtPlan[n.id];
+        const node = document.createElement(n.move ? 'button' : 'span');
+        node.className = 'district-node';
+        node.style.left = x*100 + '%';
+        node.style.top = y*100 + '%';
+        node.textContent = n.name;
+        if (n.id === graph.current) { node.classList.add('here'); node.setAttribute('aria-current','location'); }
+        if (n.locked) { node.classList.add('locked'); node.title = 'Нужен доступ'; }
+        if (n.move) {
+            node.type = 'button';
+            const cost = document.createElement('small');
+            cost.textContent = n.move.minutes + ' мин';
+            node.append(cost);
+            node.onclick = () => { closeSidePanel(); sendAction(n.move.label); };
+        }
+        plot.append(node);
+    }
+    frame.append(title,legend,plot);
+    return frame;
+}

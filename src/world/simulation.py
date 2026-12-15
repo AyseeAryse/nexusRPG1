@@ -234,6 +234,9 @@ class WorldSimulator:
         if self.turn_count % random.randint(3, 5) == 0 or self.turn_count == 1:
             news = self._generate_news(location, tier)
             self.news_history.append(news)
+            # Same window already persisted by to_dict(); long running sessions
+            # should not keep an unbounded list of disposable radio headlines.
+            self.news_history = self.news_history[-10:]
             result["news"].append(news)
 
         # Rumors occasionally

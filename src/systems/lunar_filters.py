@@ -1,0 +1,152 @@
+"""Operational lunar reserve fed by the existing critical shipment and workshops."""
+
+from . import critical_shipment, supply
+
+KEY = "lunar_filters"
+SOURCE = "Резерв фильтров · Южнополярная колония"
+QUESTIONS = {"что с фильтрами", "сколько фильтров", "сколько фильтров в резерве",
+             "прочитать сводку фильтров", "посмотреть запас фильтров"}
+
+
+def install(e, day):
+    s = e.state
+    if KEY in s.citylife or (s.corridor or {}).get("mvp"):
+        return
+    catalog = supply.data(e.kb, "citylife_2387")
+    cfg = catalog.get(KEY)
+    content = e.kb.get_file(critical_shipment.CONTENT_FILE)
+    districts = s.citylife.get("districts", {})
+    if not cfg or not content or not all(u["zone"] in districts for u in cfg["users"]) or cfg["hub"] not in districts:
+        return
+    start = content["initial_reserve"]
+    # Old slots have no historical ledger. An already-arrived story shipment
+    # predates this reserve and must not be issued again.
+    old = s.critical_shipment or {}
+    if old.get("stage") == "arrived" and "opened_minute" not in old:
+        # A completed standalone episode hands off its real closing reserve
+        # when free play begins, but never imports its delivery a second time.
+        start = critical_shipment.player_view(old, content)["reserve"]
+    district_names = {u["zone"]: catalog["zones"][u["zone"]]["district"] for u in cfg["users"]}
+    s.citylife[KEY] = {
+        **cfg, "district_names": district_names, "stock": start, "initial": start, "opened_day": day,
+        "remanufactured": 0, "received": 0, "issued": 0,
+        "registered": old.get("stage") == "arrived",
+        "reports": [],
+    }
+
+
+def hull_capacity(firm):
+    return max(1, 3 - firm["queue"] // 5)
+
+
+def preparation_site(s, zone):
+    w = s.citylife.get(KEY)
+    if not w or zone["key"] != w["hub"]:
+        return None
+    firm = s.citylife["districts"][w["hub"]]["firms"][w["workshop"]]
+    if firm["queue"] >= 6 and w["stock"] + hull_capacity(firm) < len(w["users"]):
+        return w["workshop"]
+    return None
+
+
+def inbound(s, w, content, cutoff):
+    p = s.critical_shipment or {}
+    if w["registered"] or not content or "opened_minute" not in p or p.get("stage") != "arrived":
+        return 0
+    route = content["routes"][p["route"]]
+    arrived = p["opened_minute"] + (
+        critical_shipment.dispatch_days(p, route) + content["voyage_days"]
+    ) * critical_shipment.MINUTES_PER_DAY
+    # Catch-up can see the final story stage while settling earlier mornings.
+    # Use the actual arrival date, not the stage alone, at each historical cutoff.
+    if arrived > cutoff:
+        return 0
+    w["registered"] = True
+    return route["delivered"]
+
+
+def settle(s, day, block, content=None, extra_shift=False):
+    w = s.citylife.get(KEY)
+    if not w or day - w["opened_day"] < supply.BLOCK:
+        return
+    districts = s.citylife["districts"]
+    b = districts[w["hub"]]["firms"][w["workshop"]]
+    old = w["stock"]
+    delivered = inbound(s, w, content, day * critical_shipment.MINUTES_PER_DAY + 480)
+    stock = old + delivered
+    repaired = min(max(0, w["reserve_target"] - stock),
+                   hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
+    stock += repaired
+    # Fixed maintenance in existing districts; alternating order avoids a
+    # permanent rich/poor district from a simple iteration artifact.
+    users = w["users"]
+    shift = (block - 1) % len(users)
+    issued = min(stock, len(users))
+    unserved = []
+    for u in (users[shift:] + users[:shift])[issued:]:
+        area = districts[u["zone"]]
+        area["firms"][u["site"]]["lost"] += 1
+        base, rem = divmod(w["emergency_cost"], len(area["homes"]))
+        for i, h in enumerate(area["homes"]):
+            h["filter_emergency"] = base + (i < rem)
+        unserved.append(u["zone"])
+    w["received"] += delivered
+    w["remanufactured"] += repaired
+    w["issued"] += issued
+    w["stock"] = stock - issued
+    row = {
+        "block": block, "day": day, "before": old, "stock": w["stock"],
+        "received": delivered, "repaired": repaired, "issued": issued,
+        "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
+        "extra_shift": bool(extra_shift),
+    }
+    w["reports"] = (w["reports"] + [row])[-supply.RECEIPTS:]
+
+
+def visible(s):
+    w = s.citylife.get(KEY)
+    loc = s.current_location
+    return bool(w and loc.get("planet") == "Луна" and loc.get("city") == w["city"])
+
+
+def report(row):
+    text = []
+    tag = "inventory"
+    if row["received"]:
+        tag = "delivery"
+        text.append(f"Из земного рейса зачислено в резерв: {row['received']}.")
+    text.append(f"Восстановлено: {row['repaired']}. Выдано на плановые замены: {row['issued']}. Резерв: {row['before']} → {row['stock']}.")
+    if row["unserved"]:
+        if not row["received"]:
+            tag = "delay"
+        text.append(f"Отложено замен: {len(row['unserved'])} ({', '.join(row['affected'])}). "
+                    f"Аварийное обслуживание стоило домохозяйствам {row['cost']} ₡.")
+    if row["extra_shift"]:
+        text.append("На восстановление выделили дополнительную смену.")
+    return {**row, "id": f"lunar:filters:{row['block']}", "kind": tag, "source": SOURCE, "text": " ".join(text)}
+
+
+def feed(s):
+    return [report(row) for row in s.citylife[KEY]["reports"]] if visible(s) else []
+
+
+def view(s):
+    if not visible(s):
+        return None
+    w = s.citylife[KEY]
+    text = f"Сменных модулей в резерве: {w['stock']}. Плановые замены сверяют каждые пять суток."
+    if (s.critical_shipment or {}).get("stage") == "arrived" and not w["registered"]:
+        text += " Земной рейс принят, но груз ещё не зачислен в резерв."
+    return {"stock": w["stock"], "reports": feed(s), "text": text}
+
+
+def prompt(s):
+    v = view(s)
+    if not v:
+        return []
+    rows = [SOURCE + " · подтверждено. " + v["text"]]
+    if v["reports"]:
+        rows.append(v["reports"][-1]["text"])
+    rows.append("Фильтры здесь — модули жизнеобеспечения, не рационы. "
+                "Не придумывай прибытия и не называй задержку замен аварией всей колонии.")
+    return rows

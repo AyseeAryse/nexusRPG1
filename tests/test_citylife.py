@@ -66,7 +66,7 @@ def test_custom_character_and_all_presets(game):
     api, client, _, _ = game
     d = client.get("/api/creation-data").get_json()
     for key, count in (
-        ("origins", 84),
+        ("origins", 85),
         ("formative_years", 67),
         ("specializations", 55),
     ):

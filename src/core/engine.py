@@ -25,13 +25,15 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene
+from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
-from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job
-# V5: Quest chains, companions, unique NPCs, auto-reputation, world effects
+from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
+# V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
 from src.systems.quests import QUEST_CHAINS, get_available_chains, get_chain_stage
 from src.systems.companions import COMPANIONS, get_available_companions, get_companion_by_id, get_loyalty_level, get_companion_combat_bonus
-from src.content.v5_legacy import (UNIQUE_NPCS, WorldEffectsManager,
-    calculate_auto_reputation, apply_reputation_changes, get_reputation_summary)
+from src.content import origin_context
+from src.content.v5_legacy import UNIQUE_NPCS, WorldEffectsManager, apply_reputation_changes
 # V6: Hard mechanics — buy/sell, travel, property income, conversation management
 from src.systems.mechanics import (ShopMechanics, TravelSystem, PropertyIncomeManager,
     ConversationManager, detect_mechanical_action)
@@ -150,6 +152,9 @@ class GameState:
         self.critical_shipment: Optional[Dict] = None
         self.corridor: Optional[Dict] = None
         self.citylife = {}
+        self.orbit = {}
+        self.ghetto: Optional[Dict] = None
+        self.regional_calendar: Optional[Dict] = None
 
     def to_dict(self) -> Dict:
         return {
@@ -173,6 +178,9 @@ class GameState:
             "critical_shipment": self.critical_shipment,
             "corridor": self.corridor,
             "citylife": self.citylife,
+            "orbit": self.orbit,
+            "ghetto": self.ghetto,
+            "regional_calendar": self.regional_calendar,
             # Subsystem state — persisted since v5.0
             "_subsystems": {},  # placeholder, filled by GameEngine.save_game()
         }
@@ -183,7 +191,7 @@ class GameState:
         for k in ['id','created_at','character','current_location','game_time',
                    'active_quests','completed_quests','inventory','relationships',
                    'faction_reputation','in_combat','combat_state',
-                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife']:
+                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife','orbit','ghetto','regional_calendar']:
             if k in data:
                 setattr(s, k, data[k])
         # Older saves had planet/city/district only. Keep their city, district
@@ -291,6 +299,7 @@ class GameEngine:
         additions = self.kb.get_file(citylife.FILE) or {}
         for key in ("origins", "formative_years", "specializations"):
             data[key] = list(data[key]) + additions.get(key, [])
+        data["origins"].append(ghetto.ORIGIN)
         self._creation_data = data
         return data
 
@@ -457,6 +466,9 @@ class GameEngine:
             self.state.current_location = {"planet": "Земля", "city": "Нью-Токио", "district": "Индустриальный коридор", "place": ""}
         self.state.current_location = normalize_location(self.state.current_location)
 
+    def _set_local_start(self, geo, place):
+        self.state.current_location = normalize_location({**dict(zip(citylife.GEO, geo)), "place": place})
+
     # ========== GAME ACTIONS ==========
 
     def capture_turn(self):
@@ -481,7 +493,8 @@ class GameEngine:
 
     def _tick_world(self):
         # === WORLD SIMULATION TICK ===
-        tier = self.get_player_influence_tier()["tier"]
+        # A public feed is available regardless of the character's wallet.
+        tier = 0 if self.state.orbit else self.get_player_influence_tier()["tier"]
         self.state.world_context = self.state.world_sim.tick(
             self.state.game_time, self.state.current_location, tier
         )
@@ -508,6 +521,7 @@ class GameEngine:
         return world_events, triggered_consequences
 
     def _finish_timed_action(self, action, narrative, minutes, dice=None):
+        period = self.state.orbit.get("period")
         before = season.snapshot(self.state.corridor)
         self._finalize_player_action(action, {"narrative": narrative, "state_changes": {"_custom_time": minutes}})
         notice = season.receipt(self.state.corridor, before)
@@ -517,6 +531,11 @@ class GameEngine:
             else:
                 narrative += "\n\n"+notice
             self.state.conversation_history[-1]["content"] = narrative
+        if supply.local(self.state) and period != self.state.orbit["period"]:
+            reports = supply.feed(self.state)
+            if reports:
+                narrative += "\n\n" + reports[-1]["source"] + " · " + reports[-1]["text"]
+                self.state.conversation_history[-1]["content"] = narrative
         self._tick_world()
         result = {"narrative": narrative, "game_state": self._get_client_state()}
         if dice:
@@ -527,6 +546,66 @@ class GameEngine:
         """Single source of truth for pre-AI action rules (normal and streamed)."""
         if self.critical_shipment_active():
             return {"immediate": self._play_critical_shipment(action)}
+
+        if ghetto.active(self.state):
+            return {"immediate": ghetto.route(self, action.strip())}
+        if action.strip().startswith(ghetto.PREFIX):
+            return {"immediate": {"error":"Этот ход закрытой главы больше недоступен.", "game_state": self._get_client_state()}}
+
+        opening = opening_flight.route(self, action.strip())
+        if opening is not None:
+            return {"immediate": opening}
+
+        board_mode = supply_scene.mode(action)
+        if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
+            # The GM may choose tone, but both normal/streamed UI paths print
+            # the same untouched engine record and never advance the clock.
+            return {"immediate": {"narrative": supply_scene.read(self, board_mode),
+                                  "game_state": self._get_client_state()}}
+
+        if district_incidents.requested(action.strip()) and not mvp.state_for(self.state):
+            street = self._city_view() if not self.combat_engine.in_combat else None
+            event = (street or {}).get("incident") or {}
+            if district_incidents.RECOGNIZE.get(district_incidents.clean(action)) == "help":
+                available = [a for a in event.get("actions", ()) if a["kind"] != "read"]
+                if available:
+                    return {"immediate": {
+                        "narrative": "Как именно вмешаться? Время пока не прошло.",
+                        "proposals": [a["label"] for a in available],
+                        "game_state": self._get_client_state(),
+                    }}
+            option = district_incidents.matching(event, action.strip())
+            if not option:
+                titles = [a["title"] for a in event.get("actions", ())]
+                hint = event.get("hint") or "Здесь нет доступного обращения по текущей очереди."
+                return {"immediate": {"error": hint + (" Доступно: " + "; ".join(titles) if titles else ""),
+                                      "game_state": self._get_client_state()}}
+            zone = self.streets[tuple(self.state.current_location.get(f) for f in citylife.GEO)]
+            area = households.district(self.state, zone)
+            action = option["title"]
+            result = district_incidents.apply(
+                self.state, zone, area, option, continuity.record,
+                citylife.day_at(self._campaign_minute()),
+            )
+            self.state.conversation_history.append({"role":"user", "content":action})
+            return {"immediate": self._finish_timed_action(action, *result)}
+
+        routed = mvp.route(self, action.strip())
+        if routed is not None:
+            return {"immediate": routed}
+
+        routed = orbit.route(self, action.strip())
+        if routed is not None:
+            return {"immediate": routed}
+
+        if action.strip().startswith(academic.PREFIX):
+            result = None
+            if self.state.phase == "playing" and not self.combat_engine.in_combat:
+                result = academic.act(self.state, self._campaign_minute(), action.strip())
+            if not result:
+                return {"immediate": {"error": "Действие уже недоступно: проверь время, адрес и документы.", "game_state": self._get_client_state()}}
+            self.state.conversation_history.append({"role": "user", "content": action.strip().rsplit(" [", 1)[0]})
+            return {"immediate": self._finish_timed_action(action.strip(), *result)}
 
         if action.strip().startswith(engineer_job.PREFIX):
             result = None
@@ -584,6 +663,16 @@ class GameEngine:
         if action.strip().casefold() == "подождать сутки":
             return {"immediate": self._finish_timed_action(action, "Прошли одни игровые сутки.", 24 * 60)}
 
+        if mvp.state_for(self.state):
+            # In the closed playtest, only explicit actions change the world.
+            # Unmatched free text is narration, not a legacy heuristic or a new quest.
+            ConversationManager.manage_history(self.state.conversation_history)
+            return {
+                "mechanical_result": None, "mech_action_result": None,
+                "subsystem_result": None, "world_events": [],
+                "triggered_consequences": [], "income_result": None,
+            }
+
         # === V7: SUBSYSTEM TRIGGER — detect hacking/investigation/crafting/combat ===
         subsystem = detect_subsystem_trigger(action)
         subsystem_result = None
@@ -605,12 +694,6 @@ class GameEngine:
         ConversationManager.manage_history(self.state.conversation_history)
 
         world_events, triggered_consequences = self._tick_world()
-
-        # === V5: AUTO-REPUTATION — analyze action for faction impact ===
-        rep_changes = calculate_auto_reputation(action, self.state.faction_reputation)
-        if rep_changes:
-            apply_reputation_changes(self.state.faction_reputation, rep_changes)
-            self.state.world_context["rep_changes"] = get_reputation_summary(rep_changes)
 
         # === V5: WORLD EFFECTS CONTEXT — active price mods, lockdowns ===
         current_hours = _game_time_to_hours(self.state.game_time)
@@ -709,7 +792,12 @@ class GameEngine:
 
         system_prompt = self._build_system_prompt(action, mechanical_result,
                                                    mech_action_result, subsystem_result)
-        ai_response = self.ai.generate(system_prompt=system_prompt, messages=self.state.conversation_history[-12:])
+        mvp_narration = mvp.state_for(self.state) is not None
+        ai_response = self.ai.generate(
+            system_prompt=system_prompt,
+            messages=self.state.conversation_history[-(4 if mvp_narration else 12):],
+            **({"max_tokens": 96} if mvp_narration else {}),
+        )
         parsed, finalized = self.resolve_ai_turn(action, ai_response)
         level_up_info = finalized["level_up"]
         defeat_result = finalized["defeat"]
@@ -882,8 +970,12 @@ class GameEngine:
                              subsystem_result: Optional[Dict] = None) -> str:
         char = self.state.character
         loc = self.state.current_location
+        brief = mvp.prompt(self) if not (dice_result or mech_result or subsystem_result) else None
+        if brief:
+            return brief
         kb_context = self.kb.get_relevant_context(action, max_tokens=1200)
         wc = self.state.world_context  # world sim tick results
+        academic_case = academic.view(self.state, self._campaign_minute())
 
         # ─── CORE IDENTITY (always included, ~400 chars) ───
         parts = [
@@ -904,12 +996,22 @@ class GameEngine:
             "",
         ]
 
+        if academic_case and academic_case["role"] == "trainee":
+            parts.append("## Слушание: «Кому принадлежит работа?»")
+            parts.append("Не выдумывай новые документы, решения комиссии, права на практику или результаты действий по делу. "
+                         "Для дела действуют только кнопки и приведённые факты.")
+            parts.append(f"Осталось минут: {academic_case['minutes_left']}. "
+                         f"Улика подана: {'да' if academic_case['submitted'] else 'нет'}. "
+                         f"Допуск: {academic_case['access'] or 'слушание не завершено'}.")
+            if academic_case["evidence"]:
+                parts.append("Известный герою документ: " + academic_case["evidence"])
+
         # ─── WORLD CONTEXT (conditional, ~200 chars) ───
         if wc:
             wc_parts = []
             if wc.get("atmosphere"): wc_parts.append(f"Атмосфера: {wc['atmosphere']}")
             if wc.get("background_npcs"): wc_parts.append(f"Фон: {wc['background_npcs']}")
-            if wc.get("news"): wc_parts.append(f"Новость: {wc['news'][0]}")
+            if wc.get("news"): wc_parts.append(f"Радиофон (не подтверждает местные события): {wc['news'][0]}")
             if wc.get("rumors"): wc_parts.append(f"Слух: {wc['rumors'][0]}")
             if wc_parts:
                 parts.append("## МИР СЕЙЧАС (впиши в сцену!):")
@@ -927,6 +1029,13 @@ class GameEngine:
             f"Происхождение: {char.get('origin_name', char.get('origin', '?'))} | Спец: {char.get('specialization_name', char.get('specialization', '?'))}",
             f"## ГДЕ: {' > '.join(str(value) for value in (loc.get('planet'), loc.get('country'), loc.get('city'), loc.get('district')) if value)} | {self._format_game_time()}",
         ]
+        if self.state.ghetto and self.state.ghetto["outcome"]:
+            chapter = self.state.ghetto
+            parts.append("## УЖЕ СЛУЧИЛОСЬ В ИСТОРИИ ГЕРОЯ")
+            parts.append("Герою 12 лет. У него нет взрослых полномочий.")
+            parts.extend(chapter["journal"][-4:])
+            parts.append("Не отменяй эти факты задним числом. Продолжай обычную симуляцию района.")
+
         # Character-sheet facts stay in context after the opening scene leaves chat history.
         biography = char.get("description") or ""
         formative = char.get("formative_years_name")
@@ -934,6 +1043,12 @@ class GameEngine:
             parts.append(f"Годы становления: {formative}")
         if isinstance(biography, str) and biography.strip():
             parts.append(f"Биография героя: {biography.strip()[:1200]}")
+        parts.extend(origin_context.prompt(char))
+        opening = opening_flight.view(self)
+        if opening:
+            parts.append("Открытая возможность: " + opening["text"])
+            parts.extend(a["title"] for a in opening["actions"])
+            parts.append("Вылет не был подтверждён. Только явное действие игрока может подтвердить вахту; она добровольная.")
         for key, label in (("roleplay_notes", "Черты героя"), ("story_hooks", "Возможные личные истории")):
             notes = char.get(key)
             if isinstance(notes, list):
@@ -942,6 +1057,9 @@ class GameEngine:
                     parts.append(f"{label}: {summary}")
         parts.append("Личные сведения доступны NPC только при знакомстве или другом источнике. "
                      "Игрок сам выбирает, касаться ли личной истории.")
+        board = calendar_sim.public_notice(self.state.regional_calendar, loc)
+        if board:
+            parts.append("Видимая местная сводка · " + board["text"])
         shipment = self._critical_shipment_view()
         if shipment and shipment.get("background"):
             parts.append(f"Местная сводка о поставке: {shipment['status']}. Герой может заняться другим делом.")
@@ -961,6 +1079,11 @@ class GameEngine:
             parts.append("Сведения ограничены этими источниками. Слухи передавай как слухи. "
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
+        parts.extend(orbit.prompt(self, action))
+        parts.extend(lunar_filters.prompt(self.state))
+        regional = households.regional_feed(self.state)
+        if regional:
+            parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])
         if loc.get("place"):
             parts.append("Текущее место · " + loc["place"])
         order = engineer_job.view(self.state, self.streets, self._campaign_minute())
@@ -978,12 +1101,23 @@ class GameEngine:
                 parts.extend(filter(None, [life["job"], *life["diary"][-3:]]))
             if life.get("case"):
                 parts.append(life["case"])
-            if life.get("report"):
+            if life.get("report") and not regional:
                 parts.append(life["report"])
         if street and street["rooms"]:
             parts.extend(filter(None, [street["look"], street["task"]]))
             district = street.get("community", {})
             parts.extend(district.get("bulletin", [])[-1:])
+            pressure = street.get("incident", {})
+            if pressure.get("current"):
+                parts.append("Публичная доска предприятий · " + pressure["current"]["public"])
+                if pressure.get("witness"):
+                    parts.append(pressure["witness"])
+                parts.append("Доступные подтверждённые варианты · " +
+                             "; ".join(x["title"] for x in pressure["actions"]))
+                parts.append("Не называй слова дежурного фактом закрытия заявки. Утверждай итоги только из расчёта.")
+            if pressure.get("receipts"):
+                parts.append("Подтверждённая сводка района · " + pressure["receipts"][-1]["text"])
+
             if district.get("visit"):
                 parts.extend(street["people"])
                 parts.extend(district["visit"])
@@ -1111,7 +1245,7 @@ class GameEngine:
 
         # ─── KB REFERENCE (conditional, reduced to 1500 chars) ───
         if kb_context:
-            parts += ["## СПРАВКА:", kb_context[:1500], ""]
+            parts += ["## СПРАВКА. Только терминология. События и права подтверждает движок.", kb_context[:1500], ""]
 
         # ─── INFLUENCE TIER (always, ~60 chars) ───
         tier_info = self.get_player_influence_tier()
@@ -1165,6 +1299,9 @@ class GameEngine:
         target = mech.get("target", "")
         result = {"type": action_type}
 
+        if action_type in ("buy", "sell") and mvp.state_for(self.state):
+            return {"type": action_type, "error": "Торгуй у прилавка через окно разговора."}
+
         if action_type == "buy":
             from src.systems.district_factions import shop_offer
             shop_items = shop_offer(self)["items"]
@@ -1173,6 +1310,8 @@ class GameEngine:
                 buy_result = ShopMechanics.buy_item(
                     self.state.character, self.state.inventory, item
                 )
+                if buy_result.get("success"):
+                    supply.sale(self.state, item)
                 result.update(buy_result)
             else:
                 result["error"] = f"Товар «{target}» не найден в магазине"
@@ -1416,6 +1555,8 @@ class GameEngine:
         return {"narrative": narrative, "state_changes": {"_custom_time": 10}}
 
     def _advance_time(self, minutes: int = 10):
+        if self.state.regional_calendar is None:
+            self.state.regional_calendar = calendar_sim.new(self.state.id, self._campaign_minute())
         t = self.state.game_time
         total = t["hour"] * 60 + t["minute"] + minutes
         t["hour"] = (total // 60) % 24
@@ -1425,16 +1566,24 @@ class GameEngine:
             years, month = divmod(t["month"] - 1 + months, 12)
             t.update(day=day + 1, month=month + 1, year=t["year"] + years)
 
+        if self.state.ghetto:
+            ghetto.advance(self.state, self._campaign_minute())
+        opening_flight.advance(self.state, self._campaign_minute())
+        calendar_sim.advance(self.state.regional_calendar, self._campaign_minute())
         self._settle_background_shipment()
         now = self._campaign_minute()
-        households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
+        households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire,
+                           self.kb.get_file(critical_shipment.CONTENT_FILE))
         citylife.expire(self.state, now)
+        supply.deadline(self.state, citylife.day_at(now))
         continuity.advance(self.state, citylife.day_at(now))
         engineer_job.expire(self.state, now)
+        academic.advance(self.state, now)
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
             corridor.tick(self.state, data, self._campaign_minute(), season.close_day)
             neighborhood.advance(self.state, data)
+            mvp.advance(self.state, now)
 
     def _format_game_time(self) -> str:
         t = self.state.game_time
@@ -1485,6 +1634,12 @@ class GameEngine:
             "critical_shipment": self._critical_shipment_view(),
             "corridor": self._corridor_view(),
             "citylife": self._city_view(),
+            "orbit": orbit.view(self),
+            "mvp": mvp.view(self),
+            "ghetto": ghetto.view(self),
+            "ghetto_history": self.state.ghetto["journal"][:] if self.state.ghetto else [],
+            "academic_case": academic.view(self.state, self._campaign_minute()),
+            "regional_notice": calendar_sim.public_notice(self.state.regional_calendar, self.state.current_location),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
             "dispatch": self.state.citylife.get("dispatch", ""),
         }
@@ -1496,7 +1651,13 @@ class GameEngine:
             return {"error": "Сначала создай персонажа."}
         if self.state.phase == "playing":
             return {"error": "Игра уже началась. Для новой игры создай персонажа."}
-        if isinstance(episode, str) and episode.startswith(("corridor/", "season/", "season450/")):
+        if episode == ghetto.EPISODE or (episode is None and self.state.character.get("origin") == ghetto.ORIGIN_ID):
+            self.state.game_time.update(hour=20, minute=45)
+            intro = ghetto.start(self.state, character_name, self._campaign_minute())
+            self._install_households()
+            self.state.conversation_history.append({"role":"assistant","content":intro})
+            return {"narrative":intro,"game_state":self._get_client_state()}
+        if isinstance(episode, str) and episode.startswith(("corridor/", "season/", "season450/", "mvp/")):
             role = episode.split("/", 1)[1]
             data = self.kb.get_file(corridor.FILE)
             if not data or role not in data["roles"] or not self.kb.get_file(critical_shipment.CONTENT_FILE):
@@ -1506,13 +1667,30 @@ class GameEngine:
                 return {"error": "Данные сезона не установлены."}
             now = self._campaign_minute()
             self.state.character["name"] = character_name
-            self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
+            self.state.critical_shipment = (
+                None if seasonal == "mvp"
+                else {"stage": "briefing", "route": None, "opened_minute": now}
+            )
             self.state.phase = "playing"
             intro = corridor.start(self.state, data, role, now)
             self._install_neighborhood(data)
-            self._install_households()
             if seasonal != "corridor":
-                intro += "\n\n" + season.start(self.state, seasonal)
+                intro += "\n\n" + season.start(self.state, "season450" if seasonal == "mvp" else seasonal)
+            if seasonal == "mvp":
+                intro += "\n\n" + mvp.start(self.state, now)
+            self._install_households()
+            self.state.conversation_history.append({"role": "assistant", "content": intro})
+            return {"narrative": intro, "game_state": self._get_client_state()}
+        if episode == academic.EPISODE:
+            now = self._campaign_minute()
+            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now)
+            if not intro:
+                return {"error": "Данные учебной программы не установлены."}
+            self.state.character["name"] = character_name
+            self.state.phase = "playing"
+            self._install_households()
+            if self.kb.get_file(critical_shipment.CONTENT_FILE):
+                self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
         if episode is not None:
@@ -1534,6 +1712,11 @@ class GameEngine:
             self.state.critical_shipment = {
                 "stage": "briefing", "route": None, "opened_minute": self._campaign_minute(),
             }
+        opening = opening_flight.install(self)
+        if opening:
+            self.state.conversation_history.append({"role":"assistant","content":opening})
+            return {"narrative": opening, "game_state": self._get_client_state()}
+
         # ── Assign starting quests based on origin + specialization ──
         self._assign_starting_quests(origin_id, spec_id)
 
@@ -1559,12 +1742,20 @@ class GameEngine:
         return result
 
     def _install_households(self):
-        households.install(self.state, self.streets, citylife.day_at(self._campaign_minute()))
+        day = citylife.day_at(self._campaign_minute())
+        households.install(self.state, self.streets, day)
+        supply.install(self, day)
+        lunar_filters.install(self, day)
 
     def _city_view(self):
-        if self.state.phase != "playing" or self.critical_shipment_active():
+        if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():
             return None
-        return citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+        view = citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+        view["filters"] = lunar_filters.view(self.state)
+        view["opening"] = opening_flight.view(self)
+        if mvp.state_for(self.state):
+            view.pop("incident", None)  # The older authored playtest has its own UI/actions.
+        return view
 
     def _install_streets(self, outposts=None):
         self.galaxy_map = GalaxyMap(outposts)
@@ -1626,8 +1817,11 @@ class GameEngine:
         arrival = progress["stage"] == "arrived"
         day = view["day"] if arrival else max(0, elapsed)
         view.update(background=True, participation=progress.get("participation"), day=day, reserve=max(0, content["initial_reserve"] - day) + view["delivered"])
-        if self.state.corridor:
-            view["reserve"] = None
+        if self.state.citylife.get(lunar_filters.KEY) or self.state.corridor:
+            # The story's illustrative counter is not a second live reserve.
+            # Only the public lunar board may show the location's actual stock.
+            board = lunar_filters.view(self.state)
+            view["reserve"] = board["stock"] if board else None
         if not local or progress["stage"] not in ("briefing", "reviewed"):
             view["actions"] = []
         return view

@@ -72,7 +72,9 @@ function showScreen(id) {
     const screen = document.getElementById('screen-' + id);
     if (screen) {
         screen.classList.add('active');
-        if (id === 'menu') { drawer(false); checkAIStatus(); }
+        if (id === 'menu') { drawer(false); closeSidePanel(); checkAIStatus(); }
+        if (id === 'mvp-start') document.getElementById('mvp-role-home')?.focus();
+        if (id === 'ghetto-start') document.getElementById('ghetto-player-name')?.focus();
         if (id === 'char-create') initCharCreation();
         if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
     }
@@ -81,9 +83,18 @@ function showScreen(id) {
 function beginNewGame(episode = null) {
     const mode = document.getElementById('season-mode').value;
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
-    const roles = { 'corridor/home': 'Житель', 'corridor/city': 'Служащий', 'corridor/tech': 'Техник' };
-    setText('creation-intro', roles[episode] ? 'Нью-Токио · ' + roles[episode] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    const roles = { home:'Житель', city:'Служащий', tech:'Техник' };
+    const role = /^(?:corridor|mvp)\/(home|city|tech)$/.exec(episode || '')?.[1];
+    setText('creation-intro', episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
+}
+
+async function startGhettoChild() {
+    const name = document.getElementById('ghetto-player-name').value.trim();
+    if (!name) return;
+    startEpisode = null;
+    await startCharacterSession(name, {name, age:12, origin:'ORIGIN_EARTH_GHETTO_CHILD', specialization:''});
 }
 
 // ---- Boot Sequence ----
@@ -109,8 +120,10 @@ async function bootSequence() {
     }
 
     try {
+        await fetch('/api/models/auto', {method:'POST'}).catch(() => {});
         const resp = await fetch('/api/status');
         const data = await resp.json();
+        if (!resp.ok || !data.ai) throw new Error(data.error || 'Нет ответа игры');
         addBootLine(status, `[KB]  Загружено файлов: ${data.game_files}`, 'ok');
         progress += 15; bar.style.width = progress + '%';
         await sleep(300);
@@ -120,7 +133,7 @@ async function bootSequence() {
             progress = 100;
         } else {
             addBootLine(status, `[AI]  ⚠ AI не подключен: ${data.ai.hint || data.ai.status}`, 'warn');
-            addBootLine(status, '[AI]  «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
+            addBootLine(status, '[AI]  Плейтест, «Учебный старт», «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
             progress = 90;
         }
         bar.style.width = progress + '%';
@@ -157,7 +170,7 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'Без модели доступны «Жизнь района» и «Критическая партия».';
+            el.textContent = 'Без модели доступны плейтест, «Учебный старт», «Жизнь района» и «Критическая партия».';
             el.className = 'ai-status offline';
         }
     } catch {
@@ -177,6 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('lmstudio-settings').classList.toggle('hidden', r.value !== 'lmstudio');
             const cloudEl = document.getElementById('cloud-settings');
             if (cloudEl) cloudEl.classList.toggle('hidden', r.value !== 'cloud_api');
+            if (r.value !== 'cloud_api') refreshModels(r.value);
         });
     });
 });
@@ -199,18 +213,10 @@ async function refreshModels(backend) {
     if (!select) return;
     select.innerHTML = '<option value="">⏳ Сканирование...</option>';
 
-    // Save URL first
-    const urlInput = backend === 'ollama' ? 'inp-ollama-url' : 'inp-lmstudio-url';
-    const urlVal = document.getElementById(urlInput)?.value;
-    if (urlVal) {
-        await fetch('/api/settings', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ backend, [backend === 'ollama' ? 'ollama_url' : 'lmstudio_url']: urlVal })
-        });
-    }
-
     try {
-        const resp = await fetch('/api/models');
+        const urlInput = backend === 'ollama' ? 'inp-ollama-url' : 'inp-lmstudio-url';
+        const url = document.getElementById(urlInput)?.value || '';
+        const resp = await fetch('/api/models?' + new URLSearchParams({backend,url}));
         const data = await resp.json();
         select.innerHTML = '';
         if (data.models && data.models.length > 0) {
@@ -252,10 +258,11 @@ async function saveSettings() {
 
     const statusEl = document.getElementById('settings-status');
     try {
-        await fetch('/api/settings', {
+        const resp = await fetch('/api/settings', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload)
         });
+        if (!resp.ok) throw new Error((await resp.json()).error || 'Не удалось сохранить');
         statusEl.textContent = '✓ Настройки сохранены';
         statusEl.className = 'status-message ok';
     } catch (e) {
@@ -473,7 +480,7 @@ async function startCharacterSession(name, profile) {
 function renderOrigins() {
     const list = document.getElementById('origins-list');
     list.innerHTML = '';
-    const origins = creationData.origins || [];
+    const origins = (creationData.origins || []).filter(o => !o.start_hook || !startEpisode);
     // Group by region
     const groups = {};
     origins.forEach(o => {
@@ -501,6 +508,12 @@ function renderOrigins() {
                 ${modsHtml}
             `;
             item.onclick = () => {
+                if (o.start_hook === 'ghetto/child') {
+                    const name = document.getElementById('inp-char-name').value.trim();
+                    if (name) document.getElementById('ghetto-player-name').value = name;
+                    showScreen('ghetto-start');
+                    return;
+                }
                 if (customChar.origin !== o.id) {
                     customChar.formative = null;
                     document.getElementById('btn-fy-next').disabled = true;
@@ -806,20 +819,27 @@ async function showSaves() {
             item.className = 'save-item';
             const loc = s.location || {};
             const gt = s.game_time || {};
-            item.innerHTML = `
-                <div class="save-info">
-                    <div class="save-name">${s.character_name || '?'} — ${s.character_class || '?'}</div>
-                    <div class="save-meta">
-                        Ур.${s.level || 1} • ${[loc.planet, loc.country, loc.city].filter(Boolean).join(' › ') || '?'}
-                        • ${gt.year || '?'}.${String(gt.month||0).padStart(2,'0')}.${String(gt.day||0).padStart(2,'0')}
-                        • ${formatDate(s.save_time)}
-                    </div>
-                </div>
-                <div class="save-actions">
-                    <button class="btn btn-sm btn-primary" onclick="loadGame('${s.slot_name}')">ЗАГРУЗИТЬ</button>
-                    <button class="btn btn-sm btn-danger" onclick="deleteSave('${s.slot_name}')">✕</button>
-                </div>
-            `;
+            function field(parent, tag, cls, text) {
+                const el = document.createElement(tag);
+                el.className = cls;
+                el.textContent = text;
+                parent.appendChild(el);
+                return el;
+            }
+            const info = field(item, 'div', 'save-info', '');
+            const hero = `${s.character_name || '?'} — ${s.character_class || '?'}`;
+            const named = s.slot_name && !/^save_.+_\d+$/.test(s.slot_name);
+            field(info, 'div', 'save-name', named ? s.slot_name : hero);
+            if (named) field(info, 'div', 'save-meta', hero);
+            const date = `${gt.year || '?'}.${String(gt.month||0).padStart(2,'0')}.${String(gt.day||0).padStart(2,'0')}`;
+            const where = [loc.planet, loc.country, loc.city].filter(Boolean).join(' › ') || '?';
+            field(info, 'div', 'save-meta', `Ур.${s.level || 1} • ${where} • ${date} • ${formatDate(s.save_time)}`);
+            const buttons = field(item, 'div', 'save-actions', '');
+            const load = field(buttons, 'button', 'btn btn-sm btn-primary', 'ЗАГРУЗИТЬ');
+            load.onclick = () => loadGame(s.slot_name);
+            if (named) load.setAttribute('aria-label', 'Загрузить · ' + s.slot_name);
+            const remove = field(buttons, 'button', 'btn btn-sm btn-danger', '✕');
+            remove.onclick = () => deleteSave(s.slot_name);
             list.appendChild(item);
         });
     } catch { list.innerHTML = '<div class="empty-state">Ошибка</div>'; }
@@ -901,16 +921,17 @@ async function deleteSave(slotName) {
 // GAMEPLAY — FIXED: error handling, AI errors shown nicely
 // ============================================================
 
-async function sendAction(text = null) {
+async function sendAction(text = null, display = null) {
     if (isSending) return;
     const input = document.getElementById('player-input');
     const action = (text ?? input.value).trim();
     if (!action) return;
 
+    document.querySelectorAll('.intent-option').forEach(button => button.remove());
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action, 'player');
+    addNarrativeMessage(display ?? action.replace(/^(Орбита|Поставка|Ночлег) · /, '').replace(/ · №\d+$/, ''), 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
@@ -992,7 +1013,8 @@ async function sendAction(text = null) {
             if (data.error || text.match(/^\[ОШИБКА/)) {
                 addErrorMessage(text);
             } else {
-                addNarrativeMessage(text, 'gm');
+                const message = addNarrativeMessage(text, 'gm');
+                if (data.proposals) offerIntent(message, data.proposals);
             }
             if (data.game_state) { gameState = data.game_state; updateGameUI(gameState); }
             handlePostActionEvents(data);
@@ -1006,7 +1028,8 @@ async function sendAction(text = null) {
     } finally {
         isSending = false;
         document.getElementById('btn-send').disabled = false;
-        input.focus();
+        const side = document.getElementById('side-panel');
+        if (!(gameState?.mvp || gameState?.ghetto) || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
     }
 }
 
@@ -1178,6 +1201,12 @@ function updateGameUI(state) {
     const location = [loc.planet, loc.country, loc.city, loc.district, loc.place].filter(Boolean);
     setText('game-location', location.join(' › ') || '?');
     setText('game-time', state.time || '—');
+    const localShiftBoard = document.getElementById('local-shift-board');
+    if (localShiftBoard) {
+        localShiftBoard.textContent = state.regional_notice?.text || '';
+        localShiftBoard.classList.toggle('hidden', !state.regional_notice?.text);
+    }
+
 
     const hpPct = c.hp_max ? (c.hp / c.hp_max * 100) : 100;
     const sanPct = c.sanity_max ? (c.sanity / c.sanity_max * 100) : 100;
@@ -1195,9 +1224,61 @@ function updateGameUI(state) {
     setText('xp-text', `${c.xp || 0}/${c.xp_next || 1000}`);
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
+    renderAcademic(state.academic_case);
     renderDistrict(state.corridor);
+    renderOpening(state.citylife?.opening);
     renderCity(state.citylife);
+    if (state.mvp || state.ghetto) document.getElementById('player-input').placeholder = state.ghetto ? 'Введи название хода…' : 'Своё действие…';
+    document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp || state.ghetto) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
     renderDesk(state);
+}
+
+function renderOpening(offer) {
+    const panel = document.getElementById('opening-offer');
+    const actions = document.getElementById('opening-choices');
+    actions.replaceChildren();
+    panel.classList.toggle('hidden', !offer);
+    if (!offer) return;
+    setText('opening-title',offer.title);
+    setText('opening-text',offer.text);
+    for (const option of offer.actions) {
+        const button = document.createElement('button');
+        button.className = 'btn btn-sm';
+        button.textContent = option.title + ' · ' + option.minutes + ' мин';
+        button.onclick = () => sendAction(option.label);
+        actions.appendChild(button);
+    }
+}
+
+function renderAcademic(caseView) {
+    const panel = document.getElementById('academic-panel');
+    const choices = document.getElementById('academic-choices');
+    panel.classList.toggle('hidden', !caseView);
+    choices.replaceChildren();
+    if (!caseView) return;
+    setText('academic-title', caseView.title);
+    let status = caseView.hearing_closed ? 'Слушание завершено.' : 'Слушание ещё не прошло.';
+    if (caseView.role === 'trainee') {
+        if (caseView.decision) {
+            status = caseView.access === 'approved'
+                ? 'Твоё авторство признано. Практика в обсерватории открыта.'
+                : 'Улика не подана. Комиссия оставила прежнюю подпись; практика закрыта.';
+            if (caseView.practical) status = 'Авторство признано · первая практика пройдена.';
+            status += ` Решение подписал: ${caseView.decision.signed_by}.`;
+        } else {
+            status = `До слушания: ${caseView.minutes_left} мин. · ${caseView.submitted ? 'Улика в деле' : 'Улика не подана'}`;
+        }
+    }
+    setText('academic-status', status);
+    setText('academic-document', caseView.evidence || '');
+    caseView.actions.forEach(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${choice.label} · ${choice.minutes} мин`;
+        button.addEventListener('click', () => sendAction(choice.action, choice.label));
+        choices.appendChild(button);
+    });
 }
 
 function renderShipmentPanel(episode) {
@@ -1206,7 +1287,7 @@ function renderShipmentPanel(episode) {
     const active = Boolean(episode?.actions.length && !episode.background);
     panel.classList.toggle('hidden', !episode);
     document.getElementById('free-play-actions').classList.toggle('hidden', active);
-    document.getElementById('player-input').placeholder = active ? 'Номер действия или его текст' : 'Что ты делаешь?...';
+    document.getElementById('player-input').placeholder = active ? 'Номер действия или его текст' : 'Что ты делаешь? «Хочу…» покажет варианты';
     choices.replaceChildren();
     if (!episode) return;
 
@@ -1419,19 +1500,21 @@ function removeTypingIndicator(id) {
 }
 
 // ---- Side Panels — FIXED: Russian skill names ----
-function togglePanel(panel) {
+function togglePanel(panel, destination = null) {
     drawer(false);
+    if ((gameState?.mvp || gameState?.ghetto) && panel === 'shop') return;
     const sp = document.getElementById('side-panel');
-    if (!sp.classList.contains('hidden') && sp.dataset.current === panel) { closeSidePanel(); return; }
+    if (!sp.classList.contains('hidden') && sp.dataset.current === panel && !destination) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
     sp.dataset.current = panel;
+    desktopTab(panel);
     const title = document.getElementById('side-panel-title');
     const content = document.getElementById('side-panel-content');
     const panels = {
         character:     ['ПЕРСОНАЖ',       renderCharacterPanel],
         inventory:     ['ИНВЕНТАРЬ',      renderInventoryPanel],
         implants:      ['ИМПЛАНТЫ',       renderImplantPanel],
-        quests:        ['КВЕСТЫ',         renderQuestsPanel],
+        quests:        [(gameState?.mvp || gameState?.ghetto) ? 'ЖУРНАЛ' : 'КВЕСТЫ', renderQuestsPanel],
         shop:          ['МАГАЗИН',        renderShopPanel],
         world:         ['НОВОСТИ МИРА',   renderWorldPanel],
         map:           ['КАРТА',          renderMapPanel],
@@ -1445,10 +1528,15 @@ function togglePanel(panel) {
         factions:      ['ФРАКЦИИ',        renderFactionsPanel],
     };
     const p = panels[panel];
-    if (p) { title.textContent = p[0]; p[1](content); }
+    if (p) { title.textContent = p[0]; p[1](content,destination); }
 }
 
-function closeSidePanel() { document.getElementById('side-panel').classList.add('hidden'); }
+function closeSidePanel() {
+    const panel = document.getElementById('side-panel');
+    panel.classList.add('hidden');
+    panel.dataset.current = '';
+    desktopTab('scene');
+}
 
 function renderCharacterPanel(container) {
     if (!gameState) return;
@@ -1482,11 +1570,13 @@ function renderCharacterPanel(container) {
     html += renderCharacterPanelExtras();
 
     container.innerHTML = html;
+    renderDesktopHero(container);
 }
 
 async function renderInventoryPanel(container) {
     try {
         const items = await (await fetch('/api/inventory')).json();
+        if (gameState?.mvp || gameState?.ghetto) { renderDesktopInventory(container, items); return; }
         if (items.length === 0) { container.innerHTML = '<div class="empty-state">Пусто</div>'; return; }
         let html = '<div class="skill-list">';
         items.forEach((i, idx) => {
@@ -1685,7 +1775,7 @@ async function renderShopPanel(container) {
                 html += `<div class="shop-item" data-cat="${cat}">
                     <div class="shop-item-info">
                         <div class="shop-item-name rarity-${item.rarity}">${item.name}</div>
-                        <div class="shop-item-stats">${item.stats}</div>
+                        <div class="shop-item-stats">${item.stats}${item.stock == null ? "" : " · На складе " + item.stock}</div>
                     </div>
                     <span class="shop-item-price ${canBuy ? '' : 'too-expensive'}">₡${item.price.toLocaleString('ru-RU')}</span>
                     <button class="btn-buy" ${canBuy ? '' : 'disabled'} onclick="buyItem('${item.id}', ${item.price})">Купить</button>
@@ -1715,6 +1805,7 @@ async function buyItem(itemId, quote) {
         if (data.success) {
             addNarrativeMessage(`🛒 ${data.message}`, 'system');
             if (gameState) { gameState.character.credits = data.credits; updateCreditsUI(data.credits); }
+            if (data.game_state) { gameState = data.game_state; updateGameUI(gameState); }
             // Refresh shop panel
             const content = document.getElementById('side-panel-content');
             renderShopPanel(content);
@@ -1746,7 +1837,7 @@ async function renderWorldPanel(container) {
         // News
         const news = data.news_history || [];
         if (news.length) {
-            html += '<div class="panel-section-title">📡 ПОСЛЕДНИЕ НОВОСТИ</div>';
+            html += '<div class="panel-section-title">📡 РАДИОФОН</div>';
             news.reverse().forEach(n => { html += `<div class="world-news-item">${n}</div>`; });
         }
 
@@ -1761,8 +1852,27 @@ async function renderWorldPanel(container) {
             html += `<div class="world-news-item">${ctx.atmosphere}</div>`;
         }
 
-        if (!html) html = '<div class="empty-state">Пока нет событий</div>';
+        const verified = [
+            ['Районная доска', data.district_news],
+            ['Хозяйственная сводка Нью-Токио', data.supply_news],
+            ['Резерв фильтров · Южнополярная колония', data.filter_news],
+            ['Региональный бюллетень', data.regional_news],
+        ];
+        if (!html && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        for (const [heading, rows] of verified) {
+            if (!rows?.length) continue;
+            const local = document.createElement('section');
+            const title = document.createElement('h4');
+            title.textContent = heading + ' · подтверждено';
+            local.append(title);
+            for (const entry of [...rows].reverse()) {
+                const item = document.createElement('p');
+                item.textContent = entry.text;
+                local.append(item);
+            }
+            container.prepend(local);
+        }
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 
@@ -1796,7 +1906,30 @@ async function renderQuestsPanel(container) {
             el.append(n);
             return n;
         };
-        if (!data.active?.length && !data.completed?.length) add(container,'p','Нет заданий','empty-state');
+        if (gameState?.mvp || gameState?.ghetto) {
+            const m = gameState.mvp || gameState.ghetto;
+            const summary = add(container,'section','','quest-item');
+            add(summary,'h3',m.title,'panel-section-title');
+            add(summary,'p',m.status);
+            add(summary,'p',m.note);
+            if (m.source) add(summary,'p',m.source);
+            if (m.followup) {
+                const story = add(container,'section','','quest-item');
+                add(story,'h3',m.followup.title,'panel-section-title');
+                add(story,'p',m.followup.note);
+                if (m.followup.issuance) add(story,'p',m.followup.issuance.note);
+            }
+            const history = add(container,'section','','quest-item');
+            add(history,'h3','События района','panel-section-title');
+            const entries = gameState.ghetto?.journal || gameState.corridor?.journal || [];
+            if (!entries.length) add(history,'p','Пока записей нет.');
+            for (const entry of [...entries].reverse()) add(history,'p',entry);
+        } else if (gameState?.ghetto_history?.length) {
+            add(container,'h3','Ночлег на Улице Швов','panel-section-title');
+            for (const entry of [...gameState.ghetto_history].reverse()) add(container,'p',entry);
+        } else if (!data.active?.length && !data.completed?.length) {
+            add(container,'p','Нет заданий','empty-state');
+        }
         for (const [name,list] of [['В работе',data.active],['Завершено',data.completed]]) {
             if (!list?.length) continue;
             add(container,'h3',name,'panel-section-title');
@@ -1817,10 +1950,15 @@ async function renderQuestsPanel(container) {
 }
 
 // ---- MAP PANEL ----
-async function renderMapPanel(container) {
-    container.innerHTML = '<div class="empty-state">Загрузка...</div>';
+async function renderMapPanel(container, destination = null) {
+    const loading = desktopElement('div', 'Загрузка…', 'empty-state');
+    container.replaceChildren(loading);
     try {
-        const data = await (await fetch('/api/map/location')).json();
+        const response = await fetch('/api/map/location');
+        if (!response.ok) throw new Error('map unavailable');
+        const data = await response.json();
+        if (!loading.isConnected || !desktopMapIsOpen()) return;
+        if (data.district_graph) { container.replaceChildren(((gameState?.mvp || gameState?.ghetto) ? drawDesktopMap : drawDistrictGraph)(data.district_graph,destination)); return; }
         let html = '';
 
         // Current location
@@ -1891,7 +2029,7 @@ async function renderMapPanel(container) {
         }
 
         container.innerHTML = html;
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка загрузки карты</div>'; }
+    } catch { if (loading.isConnected && desktopMapIsOpen()) loading.textContent = 'Ошибка загрузки карты'; }
 }
 
 async function moveToDistrict(district) {
@@ -1960,6 +2098,7 @@ async function visitPlace(place) {
     if (local?.actions.some(a => a.label === label)) return sendAction(label);
     if (local && gameState.location.place === place) return;
     if (gameState.corridor) {
+        if (gameState?.mvp) { togglePanel('map'); return; }
         addNarrativeMessage('Выбирай открытые адреса через панель района или «Улицы и жители».', 'system');
         return;
     }
@@ -2015,6 +2154,7 @@ async function renderCraftingPanel(container) {
     container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
         const data = await (await fetch('/api/crafting/recipes')).json();
+        if (data.note) { container.textContent = data.note; return; }
         const recipes = data.recipes || [];
         let html = '<div class="panel-section-title">🔧 ЧЕРТЕЖИ</div>';
 
@@ -2115,6 +2255,8 @@ async function loadAvailablePerks() {
         const data = await apiFetch('/api/perks');
         if (data._error) return;
         const avail = data.available || [];
+        section.replaceChildren();
+        if (data.note) { section.textContent = data.note; return; }
         if (avail.length === 0) return;
 
         let html = '<div class="panel-section-title">🌟 ДОСТУПНЫЕ ПЕРКИ</div>';
@@ -2757,6 +2899,11 @@ async function renderFactionsPanel(container) {
             line('p', f.standing + ' · ' + (f.score > 0 ? '+' : '') + f.score);
         }
         if (!data.local?.length) line('p','Нет сведений о местных организациях.');
+        if (gameState?.orbit?.groups.length) {
+            line('h3','Договор столовой');
+            for (const group of gameState.orbit.groups) line('p',group);
+            line('p',gameState.orbit.shipment);
+        }
         const percent = Math.round((data.modifier - 1) * 100);
         line('small', percent ? 'Цены по репутации ' + (percent > 0 ? '+' : '') + percent + '%' : 'Репутация пока не меняет цены.');
         let html = '<div class="panel-section-title">РЕПУТАЦИЯ</div>';
@@ -2798,7 +2945,7 @@ function formatDate(iso) {
 function showLoading(show) { document.getElementById('loading-overlay').classList.toggle('hidden', !show); }
 
 // ---- Init ----
-document.addEventListener('DOMContentLoaded', () => { loadSettings(); bootSequence(); });
+document.addEventListener('DOMContentLoaded', () => { bootSequence(); });
 
 function renderDistrict(d) {
     const panel = document.getElementById('district-panel');
@@ -2863,7 +3010,9 @@ function renderDistrict(d) {
 }
 
 document.getElementById('season-mode').onchange = event => {
-    document.getElementById('season-hint').hidden = event.target.value === 'corridor';
+    const hint = document.getElementById('season-hint');
+    hint.hidden = event.target.value === 'corridor';
+    hint.textContent = 'Работа и счета на 90 дней. Деньги берутся из кошелька героя. Цены и законы пробные.';
 };
 
 function renderSeason(body, s, put) {
@@ -2931,7 +3080,33 @@ function renderCity(city) {
         node.onclick = () => sendAction(item.label);
         return node;
     }
+    if (city.filters) {
+        const section = add('section', '', body);
+        section.className = 'home-visit';
+        add('h4', 'Резерв фильтров', section);
+        add('p', city.filters.text, section);
+        const latest = city.filters.reports.at(-1);
+        if (latest) {
+            add('p', latest.text, section);
+            const scene = add('button', 'Сцена у доски фильтров', section);
+            scene.className = 'btn btn-sm';
+            scene.onclick = () => sendAction('Сцена у доски фильтров');
+        }
+    }
     const community = city.community;
+    const incident = city.incident;
+    if (incident?.current) {
+        const card = add('div', '');
+        card.className = 'home-visit';
+        add('h4', incident.current.headline, card);
+        add('p', incident.current.public, card);
+        add('small', 'Источник: районная доска · ' + incident.current.address, card);
+        if (incident.witness) add('p', incident.witness, card);
+        if (incident.hint) add('small', incident.hint, card);
+        for (const action of incident.actions) button(action, action.title, card);
+        const destination = city.rooms.find(room => !room.current && room.address === incident.current.address);
+        if (destination) button(destination, 'К предприятию', card);
+    }
     if (city.task) add('strong', city.task);
     if (community?.homes.some(row => row.includes('есть новости'))) add('strong', 'У знакомых есть новости. Приглашения на районной доске.');
     if (community?.visit.length) {
@@ -2997,6 +3172,10 @@ function renderCity(city) {
         add('strong', 'Загрузка предприятий', group);
         community.firms.forEach(line => add('p', line, group));
         community.bulletin.slice().reverse().forEach(line => add('small', line, group));
+        if (incident?.receipts.length) {
+            add('strong', 'Подтверждённые итоги очереди', group);
+            incident.receipts.slice().reverse().forEach(row => add('p', row.text, group));
+        }
         const skip = city.actions.find(a => a.op === 'skip');
         if (skip) {
             add('small', 'Время пойдёт до 08:00 дня расчёта. Счета и сроки продолжат действовать.', group);

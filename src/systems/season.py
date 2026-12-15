@@ -1,6 +1,6 @@
 """Opt-in, finite Tokyo season. Numbers and institutions here are playtest proposals."""
 
-from . import corridor
+from . import corridor, supply
 
 LAST = 90
 SHIFT = 480
@@ -240,6 +240,8 @@ def act(state, data, now, text):
         else:
             e = story(run, data)
             msg = choose(run, e, next(c for c in e["choices"] if c["label"] == label))
+            if state.orbit:
+                supply.remember(state, f"season{e['period']}", e["source"] + " · " + e["title"] + ". " + msg)
         return msg, mins
     return None
 

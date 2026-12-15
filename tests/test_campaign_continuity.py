@@ -60,7 +60,10 @@ def test_shipment_resolves_during_unrelated_actions_and_pays_once(campaign, deci
     assert server.engine.state.critical_shipment["stage"] == "in_transit"
     last = act(client, "Подождать сутки")["critical_shipment"]
     assert (last["stage"], last["participation"], last["delivered"]) == ("arrived", participation, 3)
-    assert last["reserve"] == max(0, 6 - days) + 3
+    # A signed arrival and the next stock settlement are distinct events.
+    ledger = server.engine.state.citylife["lunar_filters"]
+    assert last["reserve"] == ledger["stock"]
+    assert client.get("/api/state").get_json()["citylife"]["filters"]["stock"] == ledger["stock"]
     assert server.engine.state.character["credits"] == starting_money + credits
     restart(campaign)
     act(client, "Подождать сутки")

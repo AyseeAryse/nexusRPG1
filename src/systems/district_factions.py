@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from . import supply
 from .game_systems import FactionSystem
 
 
@@ -99,6 +100,13 @@ def shop_offer(engine):
             continue
         filtered.append(item)
 
+    ration = engine.state.orbit.get("item")
+    if supply.local(engine.state):
+        # Use the original item catalog for the managed ration, not the
+        # quote modified by the legacy random inflation loop.
+        base = {r["id"]: r["base_price"] for rows in BASE_SHOP_ITEMS.values()
+                for r in rows if r["id"] == ration}
+        filtered = supply.offers(engine.state, filtered, base)
     # Apply faction price modifier
     faction_mod = local_context(engine)["modifier"]
     if faction_mod != 1.0:

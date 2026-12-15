@@ -25,3 +25,4 @@ database/
 logs/
 *.sqlite
 *.sqlite3
+.mvp-venv/

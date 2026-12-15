@@ -5,6 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
+from . import lifetimes, supply, lunar_filters, district_incidents
 
 DAY = 1440
 BLOCK = 5
@@ -12,7 +13,7 @@ OPEN = 18 * 60
 CLOSE = 22 * 60
 BODIES = ("Собрание жильцов", "Совет мастерских", "Служба перевозок")
 MEASURES = ("субсидия на жильё", "дополнительная смена", "общий проездной")
-BONDS = ("Родня", "Друзья детства", "Пара", "Соседи по квартире")
+BONDS = ("Родня", "Друзья детства", "Пара", "Соседи по квартире", "Близкие друзья")
 LEVELS = ("стажёр", "штатный сотрудник", "наставник")
 
 
@@ -67,7 +68,10 @@ def household_number(site, slot):
     return site % 2 * 4 + slot
 
 
-def family_address(zone, n):
+def family_address(zone, n, home=None):
+    if home and home.get("moved"):
+        street = zone["sites"][2 * (1 - n // 4)]["street"]
+        return f"{street} › Кооперативный двор › Квартира {n + 1}"
     street = zone["sites"][2 * (n // 4)]["street"]
     return f"{street} › Жилой двор {n // 4 + 1} › Квартира {n % 4 + 1}"
 
@@ -95,14 +99,18 @@ def bonus(state, zone, i):
         return 0
     local = min(30, max(0, area["firms"][i]["queue"] - 5) * 5)
     region = state.citylife.get("regions", {}).get(zone["planet"], {})
-    return local + (15 if region.get("target") == zone["key"] else 0)
+    return (
+        local
+        + supply.extra(state, zone, i)
+        + (15 if region.get("target") == zone["key"] else 0)
+    )
 
 
-def settle(area, zone, block):
+def council(area, block):
     firms, homes = area["firms"], area["homes"]
-    seed = area["seed"]
-    rng = Random(seed * 1000003 + block)
-    # The three local groups bid for one measure, funded for a single period.
+    rng = Random(area["seed"] * 1000003 + block)
+    # Freeze the public decision before using it to fund work this morning.
+    # Supply and district payroll use the same vote, not two random draws.
     pressure = [
         sum(h["cash"] < 150 for h in homes),
         sum(max(0, f["queue"] - 4) for f in firms) // 2,
@@ -111,7 +119,12 @@ def settle(area, zone, block):
     votes = [min(4, p) + rng.randrange(3) for p in pressure]
     if area["backed"] is not None:
         votes[area["backed"]] += 4
-    winner = max(range(3), key=lambda i: votes[i])
+    return max(range(3), key=lambda i: votes[i]), rng
+
+
+def settle(area, zone, block, decision=None):
+    firms, homes = area["firms"], area["homes"]
+    winner, rng = decision if decision is not None else council(area, block)
     area["measure"] = winner
     area["influence"][winner] += 1
     area["backed"] = None
@@ -134,7 +147,8 @@ def settle(area, zone, block):
         savings = h["cash"] < 0
         income = (
             sum(
-                5 * (f["wage"] + (h["ranks"][i] - 1) * 12)
+                5
+                * (f["wage"] + (h["ranks"][i] - 1) * 12 + h.get("study", [0, 0])[i] * 4)
                 for i, f in enumerate(employers)
             )
             + 100 * extra
@@ -142,6 +156,10 @@ def settle(area, zone, block):
         expenses = (
             690
             + h["rent"]
+            + h.pop("meal_reserve", 0)
+            - h.pop("meal_credit", 0)
+            + h.pop("filter_emergency", 0)
+            - h.pop("filter_credit", 0)
             + rng.randrange(6) * 20
             - 90 * (winner == 0)
             - 55 * (winner == 2)
@@ -215,6 +233,7 @@ def settle(area, zone, block):
                 h["ranks"][member] = min(2, h["ranks"][member] + 1)
             elif not ok and job["closed"] <= 3:
                 h["ranks"][member] = max(0, h["ranks"][member] - 1)
+    lifetimes.settle(area, block)
     busy = max(range(4), key=lambda i: firms[i]["queue"])
     q = firms[busy]["queue"]
     text = f"День {block * BLOCK} · {BODIES[winner]} — {MEASURES[winner]}. "
@@ -248,20 +267,78 @@ def regional_orders(state, catalog, block):
             ) + f" · {title}. К сменам и новым поручениям +15 ₡ на пять суток."
         else:
             note += "До следующего расчёта доплат за очередь нет."
-        regions[planet] = dict(target=key if funded else None, news=note)
+        public = {
+            "id": f"regional:{planet}:{block}", "block": block, "source": f"Региональный бюллетень · {planet}",
+            "text": note, "district": title if funded else None, "bonus": 15 if funded else 0,
+            "votes": votes[winner], "total_votes": len(areas),
+        }
+        history = regions.get(planet, {}).get("reports", [])
+        regions[planet] = dict(target=key if funded else None, news=note,
+                               reports=(history + [public])[-3:])
 
 
-def advance(state, catalog, now, day, expire):
+def regional_feed(state):
+    # Public by planet, including districts with no interactive citylife rooms.
+    return state.citylife.get("regions", {}).get(
+        state.current_location.get("planet"), {}
+    ).get("reports", [])
+
+
+def advance(state, catalog, now, day, expire, shipment_content=None):
     mem = state.citylife
     if "districts" not in mem:
         return
     target = (day - mem["epoch"]) // BLOCK
     for block in range(mem["blocks"] + 1, target + 1):
-        expire(state, (mem["epoch"] + block * BLOCK) * DAY + 480)
+        stamp = mem["epoch"] + block * BLOCK
+        pending_reports = []
+        # Capture yesterday's actual public surcharge before supply, votes or
+        # queues change; after settlement get the price from the same function.
         for zone in catalog.values():
-            settle(district(state, zone), zone, block)
+            area = district(state, zone)
+            old = area.get("pressure_incident")
+            if old:
+                i = old["site"]
+                pending_reports.append((zone, area, old, area["firms"][i]["queue"], bonus(state, zone, i)))
+        expire(state, stamp * DAY + 480)
+        supply.deadline(state, stamp)
+        industry = mem["districts"].get("ind")
+        industry_vote = council(industry, block) if industry is not None and state.orbit else None
+        food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
+        filter_ledger = mem.get(lunar_filters.KEY)
+        filter_hub = filter_ledger["hub"] if filter_ledger else None
+        filter_vote = council(mem["districts"][filter_hub], block) if filter_hub else None
+        lunar_filters.settle(state, stamp, block, shipment_content, extra_shift=bool(filter_vote and filter_vote[0] == 1))
+        lifetimes.drift(state, stamp)
+        for zone in catalog.values():
+            area = district(state, zone)
+            decision = industry_vote if zone["key"] == "ind" else filter_vote if zone["key"] == filter_hub else None
+            settle(area, zone, block, decision)
+            filter_site = lunar_filters.preparation_site(state, zone)
+            if filter_site is None:
+                district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
+                                        supply.preparation_site(state, zone))
+            else:
+                district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
+                                        filter_site, subject="filters")
         regional_orders(state, catalog, block)
         mem["blocks"] = block
+        if food_report:
+            kitchen = next(zone for zone in catalog.values() if zone["key"] == "ind")
+            supply.record_projection(state, kitchen, food_report, bonus)
+        for zone, area, old, before, old_bonus in pending_reports:
+            receipt = district_incidents.after_settlement(
+                state, zone, area, old, before, old_bonus, block, bonus,
+            )
+            if receipt:
+                # Record only an incident the player encountered; the world's
+                # public board remains correct for all other districts.
+                from . import continuity
+                if old.get("subject") == "filters" and old.get("choice") and filter_ledger and filter_ledger["reports"]:
+                    latest = filter_ledger["reports"][-1]
+                    if latest["block"] == block:
+                        receipt += f" Сверка фильтров: восстановлено {latest['repaired']}; отложено замен {len(latest['unserved'])}."
+                continuity.record(state, stamp, receipt, "district_result")
     guest = mem.get("guest")
     if guest and (
         now >= guest["until"] or state.current_location.get("place") != guest["address"]
@@ -330,7 +407,7 @@ def household_view(state, zone, now, day, result, button, citizen):
     # A visitor may stay until the end of the evening, never indefinitely.
     current = visit_index(state, zone, now)
     for npc, n in invites:
-        addr = family_address(zone, n)
+        addr = family_address(zone, n, area["homes"][n])
         pending = " · есть новости" if area["homes"][n].get("unread") else ""
         board["homes"].append(f"{npc['name']} · {addr}" + pending)
         if current != n:
@@ -356,9 +433,9 @@ def household_view(state, zone, now, day, result, button, citizen):
         if not npc["met_count"] and now % DAY + 10 <= CLOSE:
             button(f"Представиться за ужином · {npc['name']}", "introduce", 10, member)
         result["people"].append(
-            f"{npc['name']} · {npc['role']} · {LEVELS[h['ranks'][member]]}"
+            f"{npc['name']} · {npc['role']} · {LEVELS[h['ranks'][member]]} · {lifetimes.profile(state, npc, day)}"
         )
-    result["look"] = family_address(zone, current) + " · " + BONDS[h["bond"]]
+    result["look"] = family_address(zone, current, h) + " · " + BONDS[h["bond"]]
     board["visit"] = [
         h["outlook"],
         f"За пять дней · доход {h['earnings']} ₡ · расходы {h['expenses']} ₡"
@@ -414,7 +491,7 @@ def act(state, zone, now, action, citizen):
         msg = f"Подпись принята. Инициатива «{MEASURES[who]}» получит дополнительные голоса. Итог появится на районной доске."
     elif op == "visit":
         n = next(n for npc, n in invited(state, zone) if npc["name"] == who)
-        address = family_address(zone, n)
+        address = family_address(zone, n, area["homes"][n])
         state.current_location["place"] = address
         mem["guest"] = dict(
             address=address,
@@ -424,6 +501,7 @@ def act(state, zone, now, action, citizen):
             host=who,
         )
         area["homes"][n]["unread"] = False
+        state.npc_registry.npcs[who]["bonded"] = (now + minutes - 480) // DAY
         msg = f"{who} встречает тебя у двери. {address}. В гостях можно остаться до 22:00."
     elif op == "introduce":
         n = mem["guest"]["n"]

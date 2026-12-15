@@ -6,6 +6,7 @@
     <title>NEXUS RPG</title>
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="stylesheet" href="/static/css/orbit.css">
+    <link rel="stylesheet" href="/static/css/desktop.css">
 </head>
 <body>
     <!-- LOADING OVERLAY -->
@@ -39,7 +40,10 @@
             </select>
             <div id="menu-ai-status" class="ai-status">Проверка AI...</div>
             <div class="menu-buttons">
-                <button class="btn btn-primary btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-primary btn-lg btn-block" id="start-ghetto" onclick="showScreen('ghetto-start')">Новая история · Ребёнок из гетто</button>
+                <button class="btn btn-lg btn-block" id="start-mvp" onclick="showScreen('mvp-start')">Начать плейтест · Фильтры не пришли</button>
+                <button class="btn btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-lg btn-block" onclick="beginNewGame('academic_authorship')">Учебный старт · Кому принадлежит работа?</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
                     <summary>Нью-Токио · Жизнь района</summary>
@@ -57,6 +61,41 @@
                 </details>
                 <button class="btn btn-lg btn-block" id="start-critical-shipment" onclick="beginNewGame('critical_shipment')">Критическая партия</button>
                 <button class="btn btn-lg btn-block" onclick="showScreen('settings'); loadSettings()">Настройки</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="screen-ghetto-start" class="screen">
+        <div class="panel-container">
+            <div class="panel-header">
+                <h2>Происхождение · Ребёнок из гетто</h2>
+                <button class="btn btn-sm" onclick="showScreen('menu')">← В МЕНЮ</button>
+            </div>
+            <div class="settings-body mvp-start-body">
+                <p>Нью-Токио, 2387. Тебе двенадцать. До закрытия ночлега нужно найти тёплое место для себя и отца.</p>
+                <p>Отдельная история. Модель не нужна. Начало не удаляет сохранённые кампании.</p>
+                <form id="ghetto-start-form" onsubmit="event.preventDefault(); startGhettoChild()">
+                    <label for="ghetto-player-name">Имя героя</label>
+                    <input class="inp" id="ghetto-player-name" value="Аки" maxlength="48" required>
+                    <button class="btn btn-primary" type="submit">Начать: «До последней двери»</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== PLAYTEST ENTRY ========== -->
+    <div id="screen-mvp-start" class="screen">
+        <div class="panel-container">
+            <div class="panel-header">
+                <h2>ФИЛЬТРЫ НЕ ПРИШЛИ</h2>
+                <button class="btn btn-sm" onclick="showScreen('menu')">← В МЕНЮ</button>
+            </div>
+            <div class="settings-body mvp-start-body">
+                <p>Нью-Токио, 2387. Одна задержанная поставка, три точки зрения. Модель не нужна.</p>
+                <p>Выбери роль. Можно помочь району или заниматься своими делами.</p>
+                <button class="btn btn-block" id="mvp-role-home" onclick="beginNewGame('mvp/home')">Житель · Письма сестры</button>
+                <button class="btn btn-block" onclick="beginNewGame('mvp/tech')">Техник · Чужая метка</button>
+                <button class="btn btn-block" onclick="beginNewGame('mvp/city')">Служащий · Одна машина</button>
             </div>
         </div>
     </div>
@@ -133,7 +172,7 @@
         <div class="creation-container">
             <div class="panel-header">
                 <h2>СОЗДАНИЕ ПЕРСОНАЖА</h2>
-                <button class="btn btn-sm" onclick="showScreen('menu')">← МЕНЮ</button>
+                <button class="btn btn-sm" id="creation-back" onclick="showScreen(startEpisode?.startsWith('mvp/') ? 'mvp-start' : 'menu')">← МЕНЮ</button>
             </div>
 
             <!-- Step indicator -->
@@ -273,6 +312,13 @@
         <header class="orbit-head">
             <button class="draw-nav" aria-controls="rail" aria-expanded="false" onclick="drawer()">Разделы</button>
             <div class="orbit-word"><i></i>NEXUS</div>
+            <nav class="desktop-tabs" aria-label="Основные разделы">
+                <button type="button" data-desktop-tab="scene" aria-current="page" onclick="closeSidePanel()">Сцена</button>
+                <button type="button" data-desktop-tab="map" onclick="togglePanel('map')">Карта</button>
+                <button type="button" data-desktop-tab="quests" onclick="togglePanel('quests')">Журнал</button>
+                <button type="button" data-desktop-tab="character" onclick="togglePanel('character')">Персонаж</button>
+                <button type="button" data-desktop-tab="inventory" onclick="togglePanel('inventory')">Инвентарь</button>
+            </nav>
             <div id="game-location"></div>
             <time id="game-time"></time>
             <select class="skin" aria-label="Оформление" title="Оформление">
@@ -320,7 +366,7 @@
                 <button class="nav-link" data-mark="14" onclick="togglePanel('factions')" title="Фракции">Фракции</button>
                 <button class="nav-link" data-mark="15" onclick="togglePanel('world')" title="Новости мира">Сводка</button><div class="eyebrow">Дела</div>
 <button class="nav-link" data-mark="13" onclick="togglePanel('quests')" title="Квесты">Задания</button>
-                <button class="nav-link" data-mark="7" onclick="togglePanel('shop')" title="Магазин">Магазин</button>
+                <button class="nav-link" data-mark="7" id="global-shop-link" onclick="togglePanel('shop')" title="Магазин">Магазин</button>
                 <button class="nav-link" data-mark="10" onclick="togglePanel('crafting')" title="Крафтинг">Мастерская</button>
                 <button class="nav-link" data-mark="12" onclick="togglePanel('investigation')" title="Расследования">Расследования</button><div class="eyebrow">Системы</div>
 <button class="nav-link" data-mark="5" onclick="togglePanel('ship')" title="Корабль">Корабль</button>
@@ -334,6 +380,7 @@
                 <div class="horizon" aria-hidden="true"></div>
                 <div class="eyebrow" id="scene-context"></div>
                 <h2 id="scene-title"></h2>
+                <p id="local-shift-board" class="eyebrow hidden" aria-live="polite"></p>
             </header>
         <!-- News ticker -->
         <div id="news-ticker" class="news-ticker hidden">
@@ -357,6 +404,15 @@
             </div>
         </div>
 
+        <section id="academic-panel" class="shipment-panel hidden" aria-label="Учебное слушание">
+            <div class="shipment-summary" aria-live="polite">
+                <strong id="academic-title"></strong>
+                <span id="academic-status"></span>
+                <span id="academic-document"></span>
+            </div>
+            <div id="academic-choices" class="shipment-choices"></div>
+        </section>
+
         <section id="shipment-panel" class="shipment-panel hidden" aria-label="Критическая партия">
             <div class="shipment-summary" aria-live="polite">
                 <strong id="shipment-title"></strong>
@@ -365,10 +421,19 @@
             <div id="shipment-choices" class="shipment-choices"></div>
         </section>
 
+        <section id="opening-offer" class="shipment-panel hidden" aria-label="Стартовая возможность">
+            <div class="shipment-summary" aria-live="polite">
+                <strong id="opening-title"></strong>
+                <span id="opening-text"></span>
+            </div>
+            <div id="opening-choices" class="shipment-choices"></div>
+        </section>
+
         <!-- Input -->
+        <section id="mvp-options" class="hidden" aria-label="Варианты действия"></section>
         <div class="input-bar">
             <input type="text" id="player-input" class="inp player-input"
-                   placeholder="Что ты делаешь?..."
+                   placeholder="Что ты делаешь? «Хочу…» покажет варианты"
                    onkeydown="if(event.key==='Enter')sendAction()">
             <button id="btn-send" class="btn btn-send" aria-label="Отправить" onclick="sendAction()">↑</button>
         </div>
@@ -383,12 +448,27 @@
         </div>
         </div>
         <aside id="today" aria-label="Сегодня">
+            <figure id="desktop-location" hidden>
+                <img alt="" decoding="async">
+                <figcaption></figcaption>
+            </figure>
+            <div id="desktop-people"></div>
             <div id="today-info"></div>
+            <div id="desktop-merchant"></div>
+            <button type="button" id="extra-desk-toggle" class="desk-link hidden" aria-expanded="false">Остальные дела района</button>
+            <details id="links-panel" class="hidden">
+                <summary>Биография и связи</summary>
+                <div id="links-body"></div>
+            </details>
+            <details id="trade-panel" class="hidden">
+                <summary>Снабжение <span id="trade-badge"></span></summary>
+                <div id="trade-body"></div>
+            </details>
         <details id="city-panel" class="hidden">
             <summary id="city-title"></summary>
             <div id="city-body"></div>
         </details>
-        <details id="district-panel" class="hidden" open>
+        <details id="district-panel" class="hidden">
             <summary id="district-heading"></summary>
             <div id="district-body"></div>
         </details>
@@ -397,5 +477,6 @@
 
     <script src="/static/js/app.js"></script>
     <script src="/static/js/orbit.js"></script>
+    <script src="/static/js/desktop.js"></script>
 </body>
 </html>

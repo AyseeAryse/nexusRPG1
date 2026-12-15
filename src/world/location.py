@@ -57,3 +57,23 @@ def merge_location(current: Dict, changes: Dict) -> Dict:
     if (planet_changed or city_changed) and "country" not in changes:
         result.pop("country", None)
     return normalize_location(result, previous=current)
+
+
+def planet_arrival(galaxy, origin, planet, city=None, district=None):
+    """Shared route and destination validation; does not move the traveller."""
+    route = galaxy.get_routes_from(origin).get(planet)
+    if not route:
+        return None
+    try:
+        hours = int(route["time"].split("-")[0].split()[0])
+    except (ValueError, IndexError, AttributeError):
+        hours = 72
+    cities = galaxy.list_cities(planet)
+    if city and city not in cities:
+        return None
+    city = city or (cities[0] if cities else "?")
+    districts = [row["name"] for row in galaxy.list_districts(planet, city)]
+    if district and district not in districts:
+        return None
+    district = district or (districts[0] if districts else "?")
+    return normalize_location({"planet": planet, "city": city, "district": district, "place": ""}), hours
