@@ -74,6 +74,7 @@ function showScreen(id) {
         screen.classList.add('active');
         if (id === 'menu') { drawer(false); closeSidePanel(); checkAIStatus(); }
         if (id === 'mvp-start') document.getElementById('mvp-role-home')?.focus();
+        if (id === 'heir-start') document.getElementById('heir-player-name')?.focus();
         if (id === 'ghetto-start') document.getElementById('ghetto-player-name')?.focus();
         if (id === 'char-create') initCharCreation();
         if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
@@ -95,6 +96,13 @@ async function startGhettoChild() {
     if (!name) return;
     startEpisode = null;
     await startCharacterSession(name, {name, age:12, origin:'ORIGIN_EARTH_GHETTO_CHILD', specialization:''});
+}
+
+async function startHeir() {
+    const name = document.getElementById('heir-player-name').value.trim();
+    if (!name) return;
+    startEpisode = 'heir_freight';
+    await startCharacterSession(name, {name, age:27, origin:'ORIGIN_EARTH_CORP_HEIR', specialization:''});
 }
 
 // ---- Boot Sequence ----
@@ -1225,6 +1233,7 @@ function updateGameUI(state) {
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
     renderAcademic(state.academic_case);
+    renderHeir(state.heir_freight);
     renderDistrict(state.corridor);
     renderOpening(state.citylife?.opening);
     renderCity(state.citylife);
@@ -1272,6 +1281,32 @@ function renderAcademic(caseView) {
     setText('academic-status', status);
     setText('academic-document', caseView.evidence || '');
     caseView.actions.forEach(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${choice.label} · ${choice.minutes} мин`;
+        button.addEventListener('click', () => sendAction(choice.action, choice.label));
+        choices.appendChild(button);
+    });
+}
+
+function renderHeir(freight) {
+    const panel = document.getElementById('heir-panel');
+    const choices = document.getElementById('heir-choices');
+    panel.classList.toggle('hidden', !freight);
+    choices.replaceChildren();
+    if (!freight) return;
+    setText('heir-title', freight.title);
+    const balances = `Личные средства: ${freight.personal_cash} ₡ · Бюджет компании на рейс: ${freight.company_cash} ₡ · Мандат: ${freight.scope}.`;
+    setText('heir-status', freight.order ? balances : balances + ` Бронь закрывается через ${freight.minutes_left} мин.`);
+    const paidBy = {personal: 'из личных средств', company: 'из бюджета компании', regular: 'штатная приёмка без доплаты'};
+    const ship = freight.stage === 'arrived' ? 'Груз принят' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const receipt = freight.receipt;
+    const paymentNote = receipt ? ` Проводка: ${receipt.amount} ₡ → TerraLogistics. Игровая минута: ${receipt.minute}.` : '';
+    setText('heir-notice', freight.order
+        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
+        : [freight.notice, freight.reserve_basis].filter(Boolean).join(' '));
+    freight.actions.forEach(choice => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn btn-sm';
@@ -1744,7 +1779,7 @@ async function renderShopPanel(container) {
 
         // Group by category
         const categories = {};
-        const CAT_NAMES = {weapons:'⚔️ ОРУЖИЕ', armor:'🛡 БРОНЯ', implants:'🧬 ИМПЛАНТЫ', gadgets:'🔧 ГАДЖЕТЫ', consumables:'💊 РАСХОДНИКИ'};
+        const CAT_NAMES = {weapons:'⚔️ ОРУЖИЕ', armor:'🛡 БРОНЯ', implants:'🧬 ИМПЛАНТЫ', gadgets:'🔧 ГАДЖЕТЫ', consumables:'💊 РАСХОДНИКИ', materials:'📦 МАТЕРИАЛЫ'};
         items.forEach(i => {
             if (!categories[i.category]) categories[i.category] = [];
             categories[i.category].push(i);
@@ -1856,10 +1891,64 @@ async function renderWorldPanel(container) {
             ['Районная доска', data.district_news],
             ['Хозяйственная сводка Нью-Токио', data.supply_news],
             ['Резерв фильтров · Южнополярная колония', data.filter_news],
+            ['Грузовой бюллетень · Доки Сектора 7', data.cargo_news],
+            ['Межпланетная торговая сводка', data.solar_news],
             ['Региональный бюллетень', data.regional_news],
         ];
-        if (!html && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
+        if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        if (data.market) {
+            const market = data.market;
+            const card = document.createElement('div');
+            card.className = 'world-market';
+            const title = document.createElement('strong');
+            title.textContent = 'Грузовое окно · сверка на день ' + market.window;
+            card.append(title);
+            const status = document.createElement('p');
+            status.textContent = market.limit ? 'Обработка: ' + market.used + ' из ' + market.limit + ' грузовых мест'
+                : 'Смена закрыта. Новые партии ждут обработки.';
+            card.append(status);
+            if (market.local) {
+                const stock = document.createElement('p');
+                stock.textContent = market.local.label + ' · на складе: ' + market.local.stock;
+                const tariff = market.local.tariff_change;
+                if (!market.local.stock && Number.isInteger(tariff)) stock.textContent += ' · нет в продаже';
+                else if (Number.isInteger(tariff)) stock.textContent += ' · к базовой цене: ' + (tariff > 0 ? '+' : '') + tariff + '%';
+                card.append(stock);
+            }
+            container.prepend(card);
+        }
+        if (data.solar_trade) {
+            const trade = data.solar_trade;
+            const card = document.createElement('div');
+            card.className = 'world-market solar-trade';
+            const title = document.createElement('strong');
+            title.textContent = 'Торговый узел · ' + trade.node;
+            card.append(title);
+            const line = text => {
+                const row = document.createElement('p');
+                row.textContent = text;
+                card.append(row);
+            };
+            line(trade.role_note);
+            if (Number.isInteger(trade.food_stock)) {
+                const ration = trade.ration_price === null ? 'нет в продаже' : trade.ration_price + ' ₡';
+                line('Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
+                line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
+            }
+            if (trade.minerals) {
+                const ore = trade.minerals;
+                line('Руда: ' + ore.ore_in_stock + ' на складе, ' + ore.inbound_ore + ' в пути. Лом: ' + ore.scrap_in_stock + '.');
+                if (ore.primary_exhausted) line('Основная выработка исчерпана.');
+                line('Партия ремкомплектов: ' + (trade.parts_price === null ? 'нет в продаже' : trade.parts_price + ' ₡'));
+                for (const site of ore.sources) line(site.name + ': ' + site.status);
+            }
+            if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
+            for (const ship of trade.in_transit || []) {
+                line(ship.from + ' → ' + ship.to + ': ' + ship.goods + ' × ' + ship.qty + ' · ожидается в день ' + ship.eta);
+            }
+            container.prepend(card);
+        }
         for (const [heading, rows] of verified) {
             if (!rows?.length) continue;
             const local = document.createElement('section');
@@ -1871,7 +1960,8 @@ async function renderWorldPanel(container) {
                 item.textContent = entry.text;
                 local.append(item);
             }
-            container.prepend(local);
+            if (data.market) container.querySelector('.world-market').after(local);
+            else container.prepend(local);
         }
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }

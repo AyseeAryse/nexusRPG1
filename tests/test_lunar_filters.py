@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.core.engine import GameEngine
-from src.systems import citylife, corridor, households, lunar_filters
+from src.systems import citylife, corridor, households, lunar_filters, market_network
 from tests.test_citylife import street, enter, choose
 from tests.test_corridor import begin, game, play, reload
 
@@ -48,7 +48,10 @@ def test_earth_ship_enters_lunar_reserve_once_at_actual_cutoff(game):
     assert reload(game)["citylife"]["filters"]["reports"][-1] == received
     api.engine._advance_time(30 * DAY)
     assert len(reserve(api.engine)["reports"]) == 4
-    assert reserve(api.engine)["received"] == 3
+    # The original shipment never repeats; additional cargo may arrive under
+    # the regular procurement programme.
+    calloff = api.engine.state.citylife[market_network.KEY]["received"]
+    assert reserve(api.engine)["received"] == 3 + calloff
     conserved(reserve(api.engine))
 
 

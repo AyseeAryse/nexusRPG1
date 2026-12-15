@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import critical_shipment, supply
+from . import critical_shipment, market_network, polar_procurement, solar_exchange, supply
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -73,9 +73,13 @@ def settle(s, day, block, content=None, extra_shift=False):
     b = districts[w["hub"]]["firms"][w["workshop"]]
     old = w["stock"]
     delivered = inbound(s, w, content, day * critical_shipment.MINUTES_PER_DAY + 480)
+    delivered += market_network.received_filters(s, day)
     stock = old + delivered
-    repaired = min(max(0, w["reserve_target"] - stock),
+    requested = min(max(0, w["reserve_target"] - stock),
                    hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
+    feasible = solar_exchange.repair_capacity(s, requested)
+    repaired = polar_procurement.repair(s, feasible, day * critical_shipment.MINUTES_PER_DAY + 480, block)
+    solar_exchange.repairs(s, repaired)
     stock += repaired
     # Fixed maintenance in existing districts; alternating order avoids a
     # permanent rich/poor district from a simple iteration artifact.
@@ -83,7 +87,16 @@ def settle(s, day, block, content=None, extra_shift=False):
     shift = (block - 1) % len(users)
     issued = min(stock, len(users))
     unserved = []
-    for u in (users[shift:] + users[:shift])[issued:]:
+    queue = users[shift:] + users[:shift]
+    commerce = market_network.active(s, day)
+    if commerce and s.citylife.get(polar_procurement.KEY):
+        co_pay = commerce["policy"]["lunar"]["maintenance_co_pay_per_issued"]
+        for u in queue[:issued]:
+            homes = districts[u["zone"]]["homes"]
+            cost, rest = divmod(co_pay, len(homes))
+            for i, h in enumerate(homes):
+                h["filter_charge"] = cost + ((i - block) % len(homes) < rest)
+    for u in queue[issued:]:
         area = districts[u["zone"]]
         area["firms"][u["site"]]["lost"] += 1
         base, rem = divmod(w["emergency_cost"], len(area["homes"]))
@@ -100,6 +113,15 @@ def settle(s, day, block, content=None, extra_shift=False):
         "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
         "extra_shift": bool(extra_shift),
     }
+    funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
+    if funding.get("missed_assessments"):
+        row["missed_assessments"] = funding["missed_assessments"]
+    if funding.get("reallocated"):
+        row["charter_reallocation"] = True
+    if requested > feasible:
+        row["missing_repair_inputs"] = requested - feasible
+    if feasible > repaired:
+        row["unfunded_repairs"] = feasible - repaired
     w["reports"] = (w["reports"] + [row])[-supply.RECEIPTS:]
 
 
@@ -120,7 +142,19 @@ def report(row):
         if not row["received"]:
             tag = "delay"
         text.append(f"Отложено замен: {len(row['unserved'])} ({', '.join(row['affected'])}). "
-                    f"Аварийное обслуживание стоило домохозяйствам {row['cost']} ₡.")
+                    f"Стоимость аварийного обслуживания: {row['cost']} ₡ до зачётов.")
+    if row.get("household_paid") or row.get("household_arrears"):
+        text.append(f"Аварийное обслуживание: оплачено {row['household_paid']} ₡; долг {row['household_arrears']} ₡.")
+    if row.get("maintenance_paid") or row.get("maintenance_arrears"):
+        text.append(f"Плановое обслуживание: в резерв поступило {row['maintenance_paid']} ₡; долг {row['maintenance_arrears']} ₡.")
+    if row.get("missed_assessments"):
+        text.append("Очередной взнос по хартии не поступил.")
+    if row.get("charter_reallocation"):
+        text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
+    if row.get("missing_repair_inputs"):
+        text.append(f"Не хватило деталей для восстановления: {row['missing_repair_inputs']} мод.")
+    if row.get("unfunded_repairs"):
+        text.append(f"Целевая смета не покрыла восстановление: {row['unfunded_repairs']} мод.")
     if row["extra_shift"]:
         text.append("На восстановление выделили дополнительную смену.")
     return {**row, "id": f"lunar:filters:{row['block']}", "kind": tag, "source": SOURCE, "text": " ".join(text)}

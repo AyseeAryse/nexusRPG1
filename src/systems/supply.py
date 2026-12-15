@@ -2,7 +2,7 @@
 Only the small local contractors can fail, never the parent organizations.
 """
 
-from . import corridor
+from . import corridor, market_network, ration_finance as finance, solar_exchange
 
 # Both public panels use the canonical settlement ledger, not simulated headlines.
 BLOCK = 5
@@ -17,10 +17,13 @@ def data(kb, name):
 
 def install(engine, day):
     s = engine.state
-    if s.orbit or "ind" not in s.citylife.get("districts", {}):
+    if "ind" not in s.citylife.get("districts", {}):
         return
     cfg = data(engine.kb, "citylife_2387").get("orbit")
     if not cfg:
+        return
+    if s.orbit:
+        finance.install(s, cfg.get("finance"))
         return
     factions = {r["id"]: r for r in data(engine.kb, "FACTIONS_MASTER")["factions"]}
     resource = next(
@@ -75,6 +78,7 @@ def install(engine, day):
     if s.orbit["next"] - day < 5:
         s.orbit["next"] += 5
     s.orbit["import_day"] += s.orbit["next"] - day - 5
+    finance.install(s, cfg.get("finance"))
 
 
 def local(s):
@@ -120,9 +124,14 @@ def offers(s, items, base_prices):
     return items
 
 
-def sale(s, item):
+def sale(s, item, minute):
+    """Return true only if the managed market posted the wallet debit."""
     if local(s) and item["id"] == s.orbit["item"]:
         o = s.orbit
+        tracked = finance.active(s)
+        if tracked:
+            finance.receipt(s, "retail", o["sold"] + 1, "hero:wallet", finance.KITCHEN,
+                            item["price"], minute, "Продажа районного рациона", wallet=s.character)
         o["stock"] -= 1
         o["sold"] += 1
         o["revision"] += 1
@@ -131,6 +140,8 @@ def sale(s, item):
             "purchase",
             f"Касса · куплен рацион за {item['price']} ₡. Остаток после покупки — {o['stock']}.",
         )
+        return tracked
+    return False
 
 
 def extra(state, zone, index):
@@ -169,14 +180,17 @@ def settle(s, day, extra_shift=False):
     area = s.citylife["districts"]["ind"]
     firms = area["firms"]
     groups = o["groups"]
+    tracked = finance.active(s)
+    minute = day * 1440 + 480
     # The kitchen pays on delivery. Previous loads cannot be sold twice.
     inbound = o["contract"]
     delivered = imported = meal_recipients = 0
     carrier = groups[inbound["owner"]] if inbound else None
-    delayed = False
+    delayed = dock_delayed = False
     old_stock = o["stock"]
     old_tariff = tariff(o)
     if inbound and day >= inbound["due"]:
+        inbound.setdefault("first_due", inbound["due"])
         firm = firms[carrier["site"]]
         # One overdue period at most. Ordinary completed jobs at this same
         # firm (including district work) reduce the actual preparation load.
@@ -184,12 +198,29 @@ def settle(s, day, extra_shift=False):
         delayed = not inbound.get("delayed") and load >= o.get("delay_queue", 12)
         if delayed:
             inbound.update(delayed=True, due=o["next"])
+        elif market_network.food_timeout(s, day, inbound):
+            if tracked and inbound.get("escrowed"):
+                finance.receipt(s, "return", inbound["placed"], finance.ESCROW, finance.KITCHEN,
+                                inbound["payment"], minute, "Оплата возвращена при истечении заказа")
+            o["cancelled"] = o.get("cancelled", 0) + inbound["qty"]
+            post(o, "Истёк заказ столовой. Партия остаётся у поставщика; оплата не перечислена.")
+            inbound = None
+            o["contract"] = None
+        elif not market_network.accept_food(s, day, inbound["qty"]):
+            dock_delayed = delayed = True
+            inbound.update(due=o["next"])
         else:
             o["contract"] = None
     if inbound and o["contract"] is None:
         seller = carrier
         delivered = inbound["qty"]
-        seller["budget"] += inbound["payment"]
+        if tracked:
+            source = finance.ESCROW if inbound.get("escrowed") else finance.KITCHEN
+            finance.receipt(s, "delivery", inbound["placed"], source, finance.account_for(seller),
+                            inbound["payment"], minute, "Поставку приняли у районной столовой")
+            seller["budget"] = finance.balance(s, finance.account_for(seller))
+        else:
+            seller["budget"] += inbound["payment"]
         o["stock"] += delivered
         o["delivered"] += delivered
         # Household allocations are part of demand, never a second sale.
@@ -211,17 +242,36 @@ def settle(s, day, extra_shift=False):
             o,
             f"{seller['name']} · принято {delivered} партий; поставка оплачена.",
         )
-    if day - o["start"] >= o["import_day"]:
+    import_cost = 8 * o["unit"]
+    if day - o["start"] >= o["import_day"] and (not tracked or finance.balance(s, finance.KITCHEN) >= import_cost):
+        if tracked:
+            finance.receipt(s, "import", n, finance.KITCHEN, finance.IMPORTER,
+                            import_cost, minute, "Приняты партии по устоявшемуся маршруту")
         o["import_day"] += o["travel"]
         imported = 8
         o["stock"] += imported
         o["imports"] += imported
         post(o, f"Пришло 8 партий · {o['route']}.")
+    from_mars = solar_exchange.ration_import(s)
+    if from_mars:
+        imported += from_mars
+        o["stock"] += from_mars
+        o["imports"] += from_mars
+        post(o, f"По рейсу с Марса пришло партий: {from_mars}.")
     demand = len(area["homes"]) + int(firms[3]["queue"] >= 6) + (n % 3 == 1)
     used = min(demand, o["stock"])
     o["used"] += used
     o["stock"] -= used
     o["short"] = demand - used
+    m = market_network.active(s, day)
+    if tracked and m:
+        # Household allocations are already counted in "used"; bill those
+        # servings from the existing grocery allowance, not as a retail sale.
+        homes = area["homes"]
+        direction = (n - 1) % len(homes)
+        for i, home in enumerate(homes):
+            if (i - direction) % len(homes) < min(used, len(homes)):
+                home["food_charge"] = m["policy"]["food_household_rate_per_lot"] * tariff(o) // 100
     reserve_cost = o["short"] * max(1, o["unit"] // 2)
     if reserve_cost:
         firms[3]["lost"] += 1
@@ -237,9 +287,27 @@ def settle(s, day, extra_shift=False):
         if g["until"] > n:
             continue
         if g["until"]:
-            g.update(until=0, budget=18 * o["unit"])
-            post(o, g["name"] + " · новый местный подрядчик получил стартовый взнос.")
-        g["budget"] -= g["levy"]
+            if tracked:
+                if not finance.restart(s, g, n, minute):
+                    g["until"] = n + 1
+                    post(o, g["name"] + " · фонд не оплатил открытие участка.")
+                    continue
+                g["until"] = 0
+            else:
+                # A legacy mode may still advance without retroactive balances,
+                # but does not get a synthetic restart grant.
+                if g["budget"] < 4 * o["unit"] + g["levy"]:
+                    continue
+                g["until"] = 0
+            post(o, g["name"] + " · местный участок снова открыт.")
+        if tracked:
+            account = finance.account_for(g)
+            paid = min(g["levy"], finance.balance(s, account))
+            finance.receipt(s, "overhead", f"{n}:{g['id']}", account, finance.WORK,
+                            paid, minute, "Оплата текущих расходов участка")
+            g["budget"] = finance.balance(s, account)
+        else:
+            g["budget"] -= g["levy"]
         if g["budget"] < o["unit"] * 4:
             g.update(
                 until=n + 2,
@@ -265,8 +333,9 @@ def settle(s, day, extra_shift=False):
         bids.append((score, i))
     o["hiring"] = None
     if o["contract"]:
-        post(o, f"{carrier['name']} · перенос приёмки на следующую сверку: участок не успел отгрузить.")
-    elif bids:
+        why = "нет места в грузовой смене" if dock_delayed else "участок не успел отгрузить"
+        post(o, f"{carrier['name']} · перенос приёмки на следующую сверку: {why}.")
+    elif bids and (not tracked or finance.balance(s, finance.KITCHEN) >= 4 * (o["unit"] + 8)):
         _, idx = max(bids)
         g = groups[idx]
         firm = firms[g["site"]]
@@ -287,7 +356,19 @@ def settle(s, day, extra_shift=False):
             ),
             max(4, 16 - o["stock"]),
         )
-        g["budget"] -= quantity * o["unit"]
+        handling_limit = market_network.food_limit(s, day + BLOCK)
+        if handling_limit is not None:
+            quantity = min(quantity, handling_limit)
+        if tracked:
+            quantity = min(quantity, finance.balance(s, finance.KITCHEN) // (o["unit"] + 8))
+            finance.receipt(s, "escrow", n, finance.KITCHEN, finance.ESCROW,
+                            quantity * (o["unit"] + 8), minute, "Резерв оплаты под заказ столовой")
+            account = finance.account_for(g)
+            finance.receipt(s, "materials", n, account, finance.PRODUCER,
+                            quantity * o["unit"], minute, "Оплачены ингредиенты и упаковка")
+            g["budget"] = finance.balance(s, account)
+        else:
+            g["budget"] -= quantity * o["unit"]
         g["wins"] += 1
         g["losses"] = 0
         # Public kitchen order, costs paid up front. Unsold capacity has no value.
@@ -297,8 +378,10 @@ def settle(s, day, extra_shift=False):
             "backed": bool(o["support"]),
             "qty": quantity,
             "payment": quantity * (o["unit"] + 8),
-            "due": o["next"],
+            "due": o["next"], "first_due": o["next"],
         }
+        if tracked:
+            o["contract"]["escrowed"] = True
         o["made"] += quantity
         o["hiring"] = g["site"]
         firm["queue"] = min(14, firm["queue"] + 2)
@@ -325,7 +408,8 @@ def settle(s, day, extra_shift=False):
                     + " · смена руководителя после трёх проигрышей. Следующая заявка приоритетная.",
                 )
     else:
-        post(o, "Нет заявок. Поставки остановлены до открытия нового участка.")
+        post(o, "В смете столовой не хватило оплаты нового заказа." if bids
+             else "Нет заявок. Поставки остановлены до открытия нового участка.")
     o["summary"] = (
         f"Склад · поступило от участков {delivered}, выдано {used} из {demand}. Остаток {o['stock']}."
     )
@@ -338,8 +422,10 @@ def settle(s, day, extra_shift=False):
         "period": n, "day": day, "stock_before": old_stock, "stock": o["stock"],
         "tariff_before": old_tariff, "tariff": tariff(o),
         "used": used, "short": o["short"], "reserve_cost": reserve_cost,
-        "delivered": delivered, "imported": imported, "meal_recipients": meal_recipients,
-        "carrier": inbound["owner"] if carrier else None, "delayed": bool(delayed),
+        "delivered": delivered, "imported": imported, "imported_from_mars": from_mars,
+        "meal_recipients": meal_recipients,
+        "carrier": inbound["owner"] if inbound else None, "delayed": bool(delayed),
+        "dock_delayed": bool(dock_delayed),
         "extra_shift": bool(extra_shift),
     }
 
@@ -348,7 +434,13 @@ def record_projection(state, zone, snapshot, bonus):
     if not snapshot:
         return
     o = state.orbit
-    snapshot["kitchen_queue"] = state.citylife["districts"][zone["key"]]["firms"][3]["queue"]
+    area = state.citylife["districts"][zone["key"]]
+    snapshot["kitchen_queue"] = area["firms"][3]["queue"]
+    if area.get("meal_settlement"):
+        snapshot["meal_cash_paid"] = area["meal_settlement"]["paid"]
+        snapshot["meal_arrears"] = area["meal_settlement"]["arrears"]
+        snapshot["kitchen_cash_paid"] = area["meal_settlement"]["kitchen_paid"]
+        snapshot["kitchen_arrears"] = area["meal_settlement"]["kitchen_arrears"]
     snapshot["kitchen_bonus"] = bonus(state, zone, 3)
     contract = o["contract"]
     snapshot["next_qty"] = contract["qty"] if contract else 0
@@ -368,17 +460,26 @@ def report(o, r):
     tag = "inventory"
     if r["delayed"]:
         tag = "delay"
-        parts.append(f"{o['groups'][r['carrier']]['name']} не успела отгрузить партию. Приёмку перенесли на пять суток.")
+        if r.get("dock_delayed"):
+            parts.append("Грузовой терминал не принял партию рационов. Приёмку перенесли на пять суток.")
+        else:
+            parts.append(f"{o['groups'][r['carrier']]['name']} не успела отгрузить партию. Приёмку перенесли на пять суток.")
     elif r["delivered"]:
         tag = "delivery"
         parts.append(f"{o['groups'][r['carrier']]['name']} · принято {lots(r['delivered'], True)}.")
     if r.get("extra_shift"):
         parts.append("Совет мастерских утвердил дополнительную смену.")
     if r["imported"]:
-        parts.append(f"По маршруту «{o['route']}» пришло {lots(r['imported'])}.")
+        mars = r.get("imported_from_mars", 0)
+        if r["imported"] - mars:
+            parts.append(f"По маршруту «{o['route']}» пришло {lots(r['imported'] - mars)}.")
+        if mars:
+            parts.append(f"Из Белого Сада доставлено: {lots(mars)}.")
     parts.append(f"Склад: {r['stock_before']} → {r['stock']}. Столовой выдали {lots(r['used'], True)}.")
     if r["short"]:
-        parts.append(f"Не хватило партий: {r['short']}. Замена обошлась домохозяйствам в {r['reserve_cost']} ₡ суммарно.")
+        parts.append(f"Не хватило партий: {r['short']}. На замещающие рационы начислено {r['reserve_cost']} ₡.")
+    if r.get("meal_cash_paid") or r.get("meal_arrears"):
+        parts.append(f"Семьи оплатили замену: {r['meal_cash_paid']} ₡ за сверку; непогашено {r['meal_arrears']} ₡.")
     if r["meal_recipients"]:
         parts.append(f"Продовольственный зачёт получили семьи: {r['meal_recipients']}.")
     if r["tariff"] != r["tariff_before"]:

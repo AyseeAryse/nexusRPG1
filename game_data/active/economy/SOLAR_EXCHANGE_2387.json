@@ -1,0 +1,147 @@
+{
+  "status": "playtest_calibration",
+  "activation_days": 120,
+  "cycle_days": 30,
+  "districts": {
+    "mars": "farm",
+    "belt": "prod",
+    "moon": "hub",
+    "earth": "ind"
+  },
+  "accounts": {
+    "SC7:white_garden_cooperative": {
+      "opening": 2500,
+      "basis": "Доля оборотного фонда опытного агроузла Белого Сада: остаток местных договоров гидропоники и резерв будущих смен. Не капитал всего Martian AgroCo. SOL-S2 / F-06."
+    },
+    "Ceres:station_workshop_cooperative": {
+      "opening": 3000,
+      "basis": "Остаток контрактов местной ремонтной артели и стартовая доля участников производственной зоны. Не бюджет Цереры и не оценка месторождения. SOL-S2 / ST-07."
+    }
+  },
+  "operating_accounts": {
+    "mars": "SC7:white_garden_cooperative",
+    "belt": "Ceres:station_workshop_cooperative"
+  },
+  "production": {
+    "mars_food_opening": 100,
+    "mars_parts_opening": 10,
+    "mars_crop_lots": 72,
+    "mars_local_food": 36,
+    "belt_food_opening": 108,
+    "belt_parts_opening": 10,
+    "belt_local_food": 18,
+    "belt_food_to_run": 12,
+    "belt_batch_max": 5,
+    "belt_ore_opening": 720,
+    "belt_scrap_opening": 8,
+    "moon_parts_opening": 12,
+    "lunar_repairs_per_part": 18,
+    "mars_scrap_opening": 0,
+    "moon_scrap_opening": 0,
+    "mars_storage_limit": 144,
+    "mars_crop_operating_cost": 14,
+    "belt_ore_work_cost": 9,
+    "belt_reclaim_work_cost": 4
+  },
+  "route_capacity": {
+    "ROUTE-MC": 26,
+    "ROUTE-EM": 10,
+    "ROUTE-LB": 3
+  },
+  "closures": [],
+  "lanes": [
+    {
+      "id": "mars_to_belt_food",
+      "route": "ROUTE-MC",
+      "from": "mars",
+      "to": "belt",
+      "cargo": "food",
+      "limit": 22,
+      "unit_price": 8,
+      "freight": 12,
+      "safety": 30,
+      "cycle_demand": 18
+    },
+    {
+      "id": "belt_to_mars_parts",
+      "route": "ROUTE-MC",
+      "from": "belt",
+      "to": "mars",
+      "cargo": "parts",
+      "limit": 2,
+      "unit_price": 125,
+      "freight": 8,
+      "safety": 3,
+      "cycle_demand": 1
+    },
+    {
+      "id": "belt_to_moon_parts",
+      "route": "ROUTE-LB",
+      "from": "belt",
+      "to": "moon",
+      "cargo": "parts",
+      "limit": 3,
+      "unit_price": 110,
+      "freight": 10,
+      "safety": 4,
+      "cycle_demand": 1
+    },
+    {
+      "id": "mars_to_earth_food",
+      "route": "ROUTE-EM",
+      "from": "mars",
+      "to": "earth",
+      "cargo": "food",
+      "limit": 8,
+      "unit_price": 8,
+      "freight": 9,
+      "safety": 4,
+      "cycle_demand": 5
+    },
+    {
+      "id": "mars_to_belt_reclaim",
+      "route": "ROUTE-MC",
+      "from": "mars",
+      "to": "belt",
+      "cargo": "scrap",
+      "limit": 2,
+      "unit_price": 9,
+      "freight": 4,
+      "safety": 4,
+      "cycle_demand": 1
+    },
+    {
+      "id": "moon_to_belt_reclaim",
+      "route": "ROUTE-LB",
+      "from": "moon",
+      "to": "belt",
+      "cargo": "scrap",
+      "limit": 2,
+      "unit_price": 9,
+      "freight": 4,
+      "safety": 4,
+      "cycle_demand": 1
+    }
+  ],
+  "protected_local_cash": {
+    "earth": 250,
+    "moon": 264
+  },
+  "maintenance": {
+    "ROUTE-MC": {
+      "wear_limit": 600,
+      "service_cost": 65,
+      "operator": "belt"
+    },
+    "ROUTE-EM": {
+      "wear_limit": 180,
+      "service_cost": 44,
+      "operator": "mars"
+    },
+    "ROUTE-LB": {
+      "wear_limit": 65,
+      "service_cost": 58,
+      "operator": "belt"
+    }
+  }
+}

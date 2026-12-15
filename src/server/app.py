@@ -13,7 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters
+from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters, market_network, solar_exchange
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -480,9 +480,9 @@ def api_shop_buy():
         return jsonify({"error": "Цена изменилась. Обнови витрину."}), 409
     if credits < item["price"]:
         return jsonify({"error": f"Недостаточно кредитов. Нужно: ₡{item['price']:,}, у вас: ₡{credits:,}"}), 400
-    supply.sale(engine.state, item)
-    # Deduct credits and add to inventory
-    engine.state.character["credits"] = credits - item["price"]
+    settled = solar_exchange.sale(engine.state, item, engine._campaign_minute())
+    if not settled and not supply.sale(engine.state, item, engine._campaign_minute()):
+        engine.state.character["credits"] = credits - item["price"]
     engine.state.inventory.append({
         "id": item["id"], "name": item["name"], "qty": 1,
         "type": item["category"], "stats": item["stats"],
@@ -508,6 +508,8 @@ def api_shop_sell():
     if inv_index < 0 or inv_index >= len(engine.state.inventory):
         return jsonify({"error": "Предмет не найден в инвентаре"}), 404
     item = engine.state.inventory[inv_index]
+    if item.get("id") in solar_exchange.MANAGED_ITEMS:
+        return jsonify({"error": "Распределённые кооперативные пайки не выкупают обратно."}), 400
     # Find base price
     from src.world.simulation import BASE_SHOP_ITEMS
     base_price = 0
@@ -791,6 +793,10 @@ def api_world():
         "district_news": (street.get("incident") or {}).get("receipts", []),
         "supply_news": supply.feed(engine.state),
         "filter_news": lunar_filters.feed(engine.state),
+        "cargo_news": market_network.feed(engine.state),
+        "solar_news": solar_exchange.feed(engine.state),
+        "solar_trade": solar_exchange.view(engine.state),
+        "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
         "regional_news": households.regional_feed(engine.state),
         "news_history": engine.state.world_sim.news_history[-5:],
         "price_modifier": engine.state.world_sim.price_modifier,

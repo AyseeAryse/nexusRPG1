@@ -22,7 +22,7 @@ class ShopMechanics:
     SELL_RATIO = 0.4  # items sell for 40% of shop price
 
     @staticmethod
-    def buy_item(character: Dict, inventory: List[Dict], item: Dict) -> Dict:
+    def buy_item(character: Dict, inventory: List[Dict], item: Dict, debit=None) -> Dict:
         """
         Buy an item. Returns success/error dict.
         item = {"id": "W_PISTOL_BASIC", "name": "...", "price": 2500, "category": "weapons", "stats": "..."}
@@ -37,7 +37,8 @@ class ShopMechanics:
                     "shortfall": price - credits}
 
         # Deduct credits
-        character["credits"] = credits - price
+        if debit is None or not debit():
+            character["credits"] = credits - price
 
         # Add to inventory
         item_name = item.get("name", "?")
@@ -84,6 +85,9 @@ class ShopMechanics:
         if not target:
             return {"error": f"Предмет «{item_name}» не найден в инвентаре"}
 
+        from .solar_exchange import MANAGED_ITEMS
+        if target.get("id") in MANAGED_ITEMS:
+            return {"error": "Распределённые кооперативные пайки не выкупают обратно."}
         if target.get("qty", 1) < qty:
             return {"error": f"Недостаточно: {target.get('qty', 1)} шт."}
 

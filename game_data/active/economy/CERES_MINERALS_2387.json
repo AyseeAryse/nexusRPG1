@@ -1,0 +1,40 @@
+{
+  "status": "playtest_calibration",
+  "basis": "ST-07 / SOL-BELT: конечные участки местной добычи в сервисной зоне Цереры. Рабочие названия и суммы не устанавливают юрисдикцию Пояса, стоимость планеты или капитал всей фракции.",
+  "open_below_ore": 14,
+  "workshop_cash_reserve": 375,
+  "stock_target": 8,
+  "min_grade": 65,
+  "max_unit_bid": 36,
+  "max_part_markup": 58,
+  "sites": [
+    {
+      "id": "rim_cut",
+      "label": "Краевой уступ",
+      "account": "Ceres:rim_cut_extractors",
+      "opening": 84,
+      "capital_basis": "Паевой фонд подрядчиков на переоборудование местной сервисной выработки. Только оборотные средства участка, не стоимость его запасов.",
+      "reserve": 72,
+      "permit": 48,
+      "lot_limit": 4,
+      "grade": 78,
+      "days": 30,
+      "work_cost": 9,
+      "ask": 17
+    },
+    {
+      "id": "survey_spur",
+      "label": "Геологический отвод",
+      "account": "Ceres:survey_spur_extractors",
+      "opening": 132,
+      "capital_basis": "Неизрасходованная часть разведочного договора и доля команды переработки керна. Не казна и не новый кредит.",
+      "reserve": 120,
+      "permit": 92,
+      "lot_limit": 4,
+      "grade": 92,
+      "days": 60,
+      "work_cost": 12,
+      "ask": 23
+    }
+  ]
+}

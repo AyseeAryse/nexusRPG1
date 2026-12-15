@@ -1,0 +1,77 @@
+{
+  "status": "playtest_calibration",
+  "terminal": "Доки Сектора 7",
+  "terminal_site": "gate",
+  "activation_days": 15,
+  "capacity_points": 4,
+  "closures": [],
+  "food_lots_per_point": 3,
+  "food_household_rate_per_lot": 52,
+  "food_max_wait_days": 30,
+  "lunar": {
+    "reorder_interval_days": 15,
+    "arrears_limit_days": 30,
+    "reorder_at_or_below": 4,
+    "quantity": 2,
+    "points_per_module": 1,
+    "voyage_days": 3,
+    "available_modules": 24,
+    "unit_cost": 65,
+    "handling_per_module": 25,
+    "voyage_cost": 82,
+    "invoice_total": 270,
+    "buyer_opening": 6480,
+    "carrier_opening": 300,
+    "opening_funds": {
+      "appropriation": [
+        {
+          "actor": "JP",
+          "credits": 1900,
+          "basis": "Переходящие средства программы приёмки и испытаний (LP: лаборатории и сертификация; проект)."
+        },
+        {
+          "actor": "US",
+          "credits": 1500,
+          "basis": "Отдельный денежный взнос инфраструктурной программы, не сумма страховой гарантии (LP: инфраструктурная гарантия; проект)."
+        },
+        {
+          "actor": "CN",
+          "credits": 1260,
+          "basis": "Отдельный взнос промышленной программы совместимости, без зачёта оборудования (LP: производство и стандарты; проект)."
+        },
+        {
+          "actor": "RU",
+          "credits": 1100,
+          "basis": "Целевая строка обеспечения ремонтных запасов (LP: ремонтная кооперация; проект)."
+        },
+        {
+          "actor": "IN",
+          "credits": 720,
+          "basis": "Целевой денежный взнос программы замкнутых сред, без оценки всей национальной науки (LP: экспертиза; проект)."
+        }
+      ],
+      "operator": [
+        {
+          "credits": 300,
+          "basis": "Оборотный аванс экспедитора из накопленной выручки, не стоимость флота (досье SC9)."
+        }
+      ]
+    },
+    "maintenance_co_pay_per_issued": 54
+  },
+  "production": {
+    "opening_cores": 36,
+    "batch_quantity": 3,
+    "days_between_batches": 15,
+    "start_below": 6,
+    "energy_and_labor_per_unit": 30,
+    "materials_destination": "MC1:certification_operations_receipts",
+    "basis": "Серийные сердечники на хранении LunarTech; они не считаются годными модулями до стендовых проверок. Параметры плейтеста."
+  },
+  "credit": {
+    "lender_cash": 400,
+    "draw_cap": 160,
+    "fee_bp": 250,
+    "basis": "Резерв пробной кредитной линии под принятую накладную. Договорное предложение CL12, не право на лунную казну."
+  }
+}

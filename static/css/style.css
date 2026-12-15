@@ -440,6 +440,8 @@ html, body {
     font-size: 12px; color: var(--text3); font-style: italic; line-height: 1.4;
 }
 .world-econ { padding: 6px 10px; background: var(--bg2); border-radius: 4px; margin-bottom: 8px; font-size: 11px; font-family: var(--font-mono); }
+.world-market { padding: 10px 12px; background: var(--bg2); border-radius: 6px; margin-bottom: 8px; }
+.world-market p { margin: 5px 0 0; font-size: 12px; }
 .world-econ.up { color: var(--red); } .world-econ.down { color: var(--green); }
 
 /* Responsive */
