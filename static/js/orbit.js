@@ -13,15 +13,17 @@ function setSkin(value) {
 
 function renderDesk(state) {
     const c = state.character, loc = state.location || {}, run = state.corridor, street = state.citylife;
+    const chapter = state.ghetto;
     const s = run?.season, b = s?.budget;
     const info = document.getElementById('today-info');
     const game = document.getElementById('screen-game');
-    game.classList.toggle('solo',!run && !state.orbit && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
+    game.classList.toggle('solo',!chapter && !run && !state.orbit && !state.work_order && !state.dispatch && document.getElementById('city-panel').classList.contains('hidden'));
     setText('monogram',(c.name || '?').trim().slice(0,1).toUpperCase());
     setText('game-char-class',(c.specialization_name || c.origin_name || 'Герой') + ' · ур. ' + c.level);
     setText('scene-context',[loc.planet,loc.city,run && 'День ' + run.day].filter(Boolean).join('   /   '));
     const roomTitle = loc.place?.split(' › ').pop() || loc.district || loc.city || 'История';
-    setText('scene-title', state.mvp?.title || roomTitle);
+    setText('scene-title', chapter?.title || state.mvp?.title || roomTitle);
+    if (chapter) setText('scene-context', [loc.city,roomTitle].filter(Boolean).join(' / '));
     if (state.mvp) setText('scene-context', [loc.city, roomTitle, 'День ' + run.day].filter(Boolean).join(' / '));
     document.getElementById('game-location').title = document.getElementById('game-location').textContent;
     info.replaceChildren();
@@ -37,11 +39,23 @@ function renderDesk(state) {
     const mvp = state.mvp;
     renderDesktop(state);
     const desk = document.getElementById('today');
-    desk.classList.toggle('desk-focus', Boolean(mvp));
+    desk.classList.toggle('desk-focus', Boolean(mvp || chapter));
+    if (chapter) desk.classList.remove('desk-expand');
     const more = document.getElementById('extra-desk-toggle');
     more.classList.toggle('hidden', !mvp);
     more.onclick = () => more.setAttribute('aria-expanded', String(desk.classList.toggle('desk-expand')));
-    renderMvpChoices(mvp);
+    renderMvpChoices(mvp || chapter);
+    if (chapter) {
+        add('strong',chapter.status,'order-title');
+        add('p',chapter.note);
+        if (chapter.relationship) add('p',chapter.relationship);
+        if (chapter.destination) {
+            const map = add('button','Показать место на карте','desktop-counter');
+            map.type = 'button';
+            map.onclick = () => togglePanel('map',chapter.destination);
+        }
+        return;
+    }
     if (mvp) {
         add('strong', mvp.title, 'order-title');
         add('p', mvp.status);
@@ -277,7 +291,7 @@ function renderMvpChoices(view) {
             const cost = [desktopMinutes(a.minutes), a.price ? '−' + a.price + ' ₡' : ''].filter(Boolean).join(' · ');
             b.append(desktopElement('small', cost));
         });
-        if (view.actions.length) add('Подсказка ИИ', async function event() {
+        if (view.actions.length && !gameState?.ghetto) add('Подсказка ИИ', async function event() {
             this.disabled = true;
             const expected = gameState?.mvp;
             try {

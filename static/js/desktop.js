@@ -35,7 +35,7 @@ async function loadArtwork() {
         artwork = {};
     } finally {
         artworkPending = false;
-        if (gameState?.mvp) {
+        if (gameState?.mvp || gameState?.ghetto) {
             placeArtwork(gameState);
             const surface = document.getElementById('side-panel');
             if (!surface.classList.contains('hidden') && surface.dataset.current === 'character') {
@@ -84,7 +84,7 @@ function locationArt(state, key) {
 }
 
 function placeArtwork(state) {
-    const loc = state.corridor?.neighborhood;
+    const loc = state.ghetto || state.corridor?.neighborhood;
     const slot = document.getElementById('desktop-location');
     const current = loc?.location_id;
     slot.hidden = !matchArt(slot.querySelector('img'), locationArt(state,current),
@@ -209,15 +209,15 @@ function desktopMerchant(state) {
 
 function renderDesktop(state) {
     const screen = document.getElementById('screen-game');
-    screen.classList.toggle('desktop-mvp', Boolean(state.mvp));
-    if (!state.mvp) { openTraderSite = ''; return; }
+    screen.classList.toggle('desktop-mvp', Boolean(state.mvp || state.ghetto));
+    if (!(state.mvp || state.ghetto)) { openTraderSite = ''; return; }
     loadArtwork();
     placeArtwork(state);
     desktopMerchant(state);
 }
 
 document.addEventListener('keydown', e => {
-    if (!gameState?.mvp || !document.getElementById('screen-game').classList.contains('active')
+    if (!(gameState?.mvp || gameState?.ghetto) || !document.getElementById('screen-game').classList.contains('active')
         || e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey
         || e.target.closest?.('input,textarea,select,[contenteditable]')
         || !document.getElementById('side-panel').classList.contains('hidden')

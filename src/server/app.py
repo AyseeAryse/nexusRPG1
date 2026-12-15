@@ -13,7 +13,7 @@ from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySys
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import corridor, mvp, supply
+from src.systems import corridor, mvp, supply, ghetto
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -454,6 +454,8 @@ def api_delete_save():
 # ---- API: Shop & Economy ----
 @app.route("/api/shop")
 def api_shop():
+    if ghetto.active(engine.state):
+        return jsonify({"error":"В этой главе нет открытой торговли."}), 403
     if mvp.state_for(engine.state):
         return jsonify({"items": [], "error": "Торговля доступна у местных продавцов."}), 403
     return jsonify(shop_offer(engine))
@@ -462,6 +464,8 @@ def api_shop():
 @app.route("/api/shop/buy", methods=["POST"])
 def api_shop_buy():
     """Buy an item from the shop."""
+    if ghetto.active(engine.state):
+        return jsonify({"error":"В этой главе нет открытой торговли."}), 403
     data = request.json
     item_id = data.get("item_id", "")
     if mvp.state_for(engine.state):
@@ -495,6 +499,8 @@ def api_shop_buy():
 @app.route("/api/shop/sell", methods=["POST"])
 def api_shop_sell():
     """Sell an item from inventory (50% of base price)."""
+    if ghetto.active(engine.state):
+        return jsonify({"error":"В этой главе нет открытой торговли."}), 403
     data = request.json
     if mvp.state_for(engine.state):
         return jsonify({"error": "Скупка в этом плейтесте недоступна."}), 403
@@ -827,7 +833,7 @@ def api_map_location():
     routes = engine.galaxy_map.get_routes_from(planet)
     cities = engine.galaxy_map.list_cities(planet)
 
-    district_graph = None
+    district_graph = ghetto.graph(engine) if ghetto.active(engine.state) else None
     run = engine.state.corridor
     if run and corridor.local(engine.state):
         data = engine.kb.get_file(corridor.FILE)
@@ -860,6 +866,8 @@ def api_map_location():
 @app.route("/api/map/move", methods=["POST"])
 def api_map_move():
     """Move to a new district, city, or place."""
+    if ghetto.active(engine.state):
+        return jsonify({"error":"Выбери доступный переход на карте главы."}), 409
     episode = engine.state.critical_shipment
     if episode and "opened_minute" not in episode and episode["stage"] != "arrived":
         return jsonify({"error": "В эпизоде перемещение определяется выбором в сцене."}), 409
@@ -1016,6 +1024,8 @@ def api_npc_generate():
 @app.route("/api/crafting/recipes")
 def api_crafting_recipes():
     """Get available crafting recipes with can-craft status."""
+    if ghetto.active(engine.state):
+        return jsonify({"recipes": [], "materials": [], "note": "В этой главе у героя нет открытых чертежей."})
     if mvp.state_for(engine.state):
         return jsonify({"recipes": [], "materials": [], "note": "В этом плейтесте у героя нет открытых чертежей. Ремонт фильтра доступен технику через «Варианты»."})
     recipes = CraftingSystem.get_recipes()
@@ -1034,7 +1044,7 @@ def api_crafting_recipes():
 def api_craft():
     """Attempt to craft an item."""
     data = request.json or {}
-    if mvp.state_for(engine.state):
+    if ghetto.active(engine.state) or mvp.state_for(engine.state):
         return jsonify({"error": "У героя нет открытого чертежа."}), 409
     recipe_id = data.get("recipe_id", "")
     result = CraftingSystem.craft(recipe_id, engine.state.inventory, engine.state.character, engine.dice)
@@ -1045,7 +1055,7 @@ def api_craft():
 def api_perks():
     """Get character perks and available perks."""
     owned = engine.state.character.get("perks", [])
-    in_playtest = bool(mvp.state_for(engine.state))
+    in_playtest = bool(ghetto.active(engine.state) or mvp.state_for(engine.state))
     available = [] if in_playtest else PerkSystem.get_available_perks(engine.state.character, count=3)
     return jsonify({
         "owned": owned,
@@ -1058,7 +1068,7 @@ def api_perks():
 def api_select_perk():
     """Select a perk."""
     data = request.json or {}
-    if mvp.state_for(engine.state):
+    if ghetto.active(engine.state) or mvp.state_for(engine.state):
         return jsonify({"error": "Выбор перков в этом плейтесте отключён."}), 409
     perk_id = data.get("perk_id", "")
     perk = PerkSystem.apply_perk(engine.state.character, perk_id)

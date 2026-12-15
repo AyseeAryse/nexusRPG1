@@ -74,6 +74,7 @@ function showScreen(id) {
         screen.classList.add('active');
         if (id === 'menu') { drawer(false); closeSidePanel(); checkAIStatus(); }
         if (id === 'mvp-start') document.getElementById('mvp-role-home')?.focus();
+        if (id === 'ghetto-start') document.getElementById('ghetto-player-name')?.focus();
         if (id === 'char-create') initCharCreation();
         if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
     }
@@ -87,6 +88,13 @@ function beginNewGame(episode = null) {
     setText('creation-intro', role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
     setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
+}
+
+async function startGhettoChild() {
+    const name = document.getElementById('ghetto-player-name').value.trim();
+    if (!name) return;
+    startEpisode = null;
+    await startCharacterSession(name, {name, age:12, origin:'ORIGIN_EARTH_GHETTO_CHILD', specialization:''});
 }
 
 // ---- Boot Sequence ----
@@ -472,7 +480,7 @@ async function startCharacterSession(name, profile) {
 function renderOrigins() {
     const list = document.getElementById('origins-list');
     list.innerHTML = '';
-    const origins = creationData.origins || [];
+    const origins = (creationData.origins || []).filter(o => !o.start_hook || !startEpisode);
     // Group by region
     const groups = {};
     origins.forEach(o => {
@@ -500,6 +508,12 @@ function renderOrigins() {
                 ${modsHtml}
             `;
             item.onclick = () => {
+                if (o.start_hook === 'ghetto/child') {
+                    const name = document.getElementById('inp-char-name').value.trim();
+                    if (name) document.getElementById('ghetto-player-name').value = name;
+                    showScreen('ghetto-start');
+                    return;
+                }
                 if (customChar.origin !== o.id) {
                     customChar.formative = null;
                     document.getElementById('btn-fy-next').disabled = true;
@@ -910,7 +924,7 @@ async function sendAction(text = null) {
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action.replace(/^(Орбита|Поставка) · /, '').replace(/ · №\d+$/, ''), 'player');
+    addNarrativeMessage(action.replace(/^(Орбита|Поставка|Ночлег) · /, '').replace(/ · №\d+$/, ''), 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
@@ -1008,7 +1022,7 @@ async function sendAction(text = null) {
         isSending = false;
         document.getElementById('btn-send').disabled = false;
         const side = document.getElementById('side-panel');
-        if (!gameState?.mvp || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
+        if (!(gameState?.mvp || gameState?.ghetto) || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
     }
 }
 
@@ -1199,8 +1213,8 @@ function updateGameUI(state) {
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
     renderCity(state.citylife);
-    if (state.mvp) document.getElementById('player-input').placeholder = 'Своё действие…';
-    document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
+    if (state.mvp || state.ghetto) document.getElementById('player-input').placeholder = state.ghetto ? 'Введи название хода…' : 'Своё действие…';
+    document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp || state.ghetto) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
     renderDesk(state);
 }
 
@@ -1423,11 +1437,11 @@ function removeTypingIndicator(id) {
 }
 
 // ---- Side Panels — FIXED: Russian skill names ----
-function togglePanel(panel) {
+function togglePanel(panel, destination = null) {
     drawer(false);
-    if (gameState?.mvp && panel === "shop") return;
+    if ((gameState?.mvp || gameState?.ghetto) && panel === 'shop') return;
     const sp = document.getElementById('side-panel');
-    if (!sp.classList.contains('hidden') && sp.dataset.current === panel) { closeSidePanel(); return; }
+    if (!sp.classList.contains('hidden') && sp.dataset.current === panel && !destination) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
     sp.dataset.current = panel;
     desktopTab(panel);
@@ -1437,7 +1451,7 @@ function togglePanel(panel) {
         character:     ['ПЕРСОНАЖ',       renderCharacterPanel],
         inventory:     ['ИНВЕНТАРЬ',      renderInventoryPanel],
         implants:      ['ИМПЛАНТЫ',       renderImplantPanel],
-        quests:        [gameState?.mvp ? 'ЖУРНАЛ' : 'КВЕСТЫ', renderQuestsPanel],
+        quests:        [(gameState?.mvp || gameState?.ghetto) ? 'ЖУРНАЛ' : 'КВЕСТЫ', renderQuestsPanel],
         shop:          ['МАГАЗИН',        renderShopPanel],
         world:         ['НОВОСТИ МИРА',   renderWorldPanel],
         map:           ['КАРТА',          renderMapPanel],
@@ -1451,7 +1465,7 @@ function togglePanel(panel) {
         factions:      ['ФРАКЦИИ',        renderFactionsPanel],
     };
     const p = panels[panel];
-    if (p) { title.textContent = p[0]; p[1](content); }
+    if (p) { title.textContent = p[0]; p[1](content,destination); }
 }
 
 function closeSidePanel() {
@@ -1499,7 +1513,7 @@ function renderCharacterPanel(container) {
 async function renderInventoryPanel(container) {
     try {
         const items = await (await fetch('/api/inventory')).json();
-        if (gameState?.mvp) { renderDesktopInventory(container, items); return; }
+        if (gameState?.mvp || gameState?.ghetto) { renderDesktopInventory(container, items); return; }
         if (items.length === 0) { container.innerHTML = '<div class="empty-state">Пусто</div>'; return; }
         let html = '<div class="skill-list">';
         items.forEach((i, idx) => {
@@ -1810,8 +1824,8 @@ async function renderQuestsPanel(container) {
             el.append(n);
             return n;
         };
-        if (gameState?.mvp) {
-            const m = gameState.mvp;
+        if (gameState?.mvp || gameState?.ghetto) {
+            const m = gameState.mvp || gameState.ghetto;
             const summary = add(container,'section','','quest-item');
             add(summary,'h3',m.title,'panel-section-title');
             add(summary,'p',m.status);
@@ -1825,9 +1839,12 @@ async function renderQuestsPanel(container) {
             }
             const history = add(container,'section','','quest-item');
             add(history,'h3','События района','panel-section-title');
-            const entries = gameState.corridor?.journal || [];
+            const entries = gameState.ghetto?.journal || gameState.corridor?.journal || [];
             if (!entries.length) add(history,'p','Пока записей нет.');
             for (const entry of [...entries].reverse()) add(history,'p',entry);
+        } else if (gameState?.ghetto_history?.length) {
+            add(container,'h3','Ночлег на Улице Швов','panel-section-title');
+            for (const entry of [...gameState.ghetto_history].reverse()) add(container,'p',entry);
         } else if (!data.active?.length && !data.completed?.length) {
             add(container,'p','Нет заданий','empty-state');
         }
@@ -1851,7 +1868,7 @@ async function renderQuestsPanel(container) {
 }
 
 // ---- MAP PANEL ----
-async function renderMapPanel(container) {
+async function renderMapPanel(container, destination = null) {
     const loading = desktopElement('div', 'Загрузка…', 'empty-state');
     container.replaceChildren(loading);
     try {
@@ -1859,7 +1876,7 @@ async function renderMapPanel(container) {
         if (!response.ok) throw new Error('map unavailable');
         const data = await response.json();
         if (!loading.isConnected || !desktopMapIsOpen()) return;
-        if (data.district_graph) { container.replaceChildren((gameState?.mvp ? drawDesktopMap : drawDistrictGraph)(data.district_graph)); return; }
+        if (data.district_graph) { container.replaceChildren(((gameState?.mvp || gameState?.ghetto) ? drawDesktopMap : drawDistrictGraph)(data.district_graph,destination)); return; }
         let html = '';
 
         // Current location
