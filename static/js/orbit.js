@@ -46,12 +46,12 @@ function renderDesk(state) {
         add('strong', mvp.title, 'order-title');
         add('p', mvp.status);
         add('p', mvp.note);
-        if (mvp.followup) {
+        for (const chapter of [mvp.followup, mvp.school].filter(Boolean)) {
             const story = add('section', '', 'mvp-followup');
-            story.append(desktopElement('strong', mvp.followup.title), desktopElement('p', mvp.followup.note));
-            if (mvp.followup.issuance) story.append(desktopElement('p', mvp.followup.issuance.note, 'mvp-issuance'));
-            if (mvp.followup.destinations.length) {
-                const map = desktopElement('button', 'На карте: ' + mvp.followup.destinations.join(' / '), 'desktop-counter');
+            story.append(desktopElement('strong', chapter.title), desktopElement('p', chapter.note));
+            if (chapter.issuance) story.append(desktopElement('p', chapter.issuance.note, 'mvp-issuance'));
+            if (chapter.destinations.length) {
+                const map = desktopElement('button', 'На карте: ' + chapter.destinations.join(' / '), 'desktop-counter');
                 map.type = 'button';
                 map.onclick = () => togglePanel('map');
                 story.append(map);

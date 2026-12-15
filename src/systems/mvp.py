@@ -1,6 +1,6 @@
 """Opt-in three-role playtest. Filters are separate from Orbit's ration market."""
 
-from . import corridor, mvp_case, neighborhood
+from . import corridor, mvp_case, mvp_story, neighborhood
 
 PREFIX = "Поставка · "
 TITLE = "Фильтры не пришли"
@@ -77,7 +77,9 @@ def advance(state, now):
         m["arrived"] = True
         m["filters"] = 6 - int(m["emergency"])
         m["revision"] += 1
-    if mvp_case.advance(state.corridor, m, now):
+    case_changed = mvp_case.advance(state.corridor, m, now)
+    story_changed = mvp_story.advance(state.corridor, m, now)
+    if case_changed or story_changed:
         m["revision"] += 1
     if today >= 31 and m["month"] is None:
         m["month"] = {
@@ -123,10 +125,13 @@ def view(engine):
         if s.character["credits"] < role["price"]:
             note += " На действие сейчас не хватает денег."
     chapter = mvp_case.view(s.corridor, m, now)
+    story = mvp_story.view(s.corridor["role"], s.character, m, now)
     if local:
         data = engine.kb.get_file(corridor.FILE)
         room = corridor.position(s, data)
         for verb, minutes in mvp_case.actions(s.corridor, m, now, room):
+            add(verb, minutes)
+        for verb, minutes in mvp_story.actions(s.corridor["role"], s.character, m, now, room):
             add(verb, minutes)
         if not m["read"]:
             add(READ, 10)
@@ -151,6 +156,7 @@ def view(engine):
         "scope": role["detail"] if m["read"] else "",
         "month": m["month"],
         **({"followup": chapter} if chapter else {}),
+        **({"school": story} if story else {}),
     }
 
 
@@ -158,7 +164,7 @@ def route(engine, text):
     s = engine.state
     m = state_for(s)
     normalized = text.casefold().strip(" .!?")
-    verbs = {x.casefold() for x in (READ, FOLLOW, PASS, WAIT, *mvp_case.VERBS, *(r["verb"] for r in ROLES.values()))}
+    verbs = {x.casefold() for x in (READ, FOLLOW, PASS, WAIT, *mvp_case.VERBS, *mvp_story.VERBS, *(r["verb"] for r in ROLES.values()))}
     intent = normalized[5:].strip() if normalized.startswith("хочу ") else ""
     if not (text.startswith(PREFIX) or (m and (normalized in verbs or intent in verbs))):
         return None
@@ -180,6 +186,8 @@ def route(engine, text):
         region = engine.kb.get_file(corridor.FILE)
         present = {person["id"] for person in neighborhood.view(s, region, now)["present"]}
         msg = mvp_case.apply(s.corridor, m, verb, now, present)
+    elif verb in mvp_story.VERBS:
+        msg = mvp_story.apply(s.corridor, s.character, m, verb, engine._campaign_minute())
     elif verb == READ:
         m["read"] = True
         msg = role["source"] + " " + role["detail"]
@@ -238,7 +246,7 @@ def prompt(engine):
     s = engine.state
     role = {"home": "житель", "tech": "техник", "city": "сотрудник бюро"}[s.corridor["role"]]
     facts = " ".join(x for x in (v["status"], v["note"], v["source"], v["scope"],
-                                v.get("followup", {}).get("note")) if x)
+                                v.get("followup", {}).get("note"), v.get("school", {}).get("note")) if x)
     moves = ", ".join(a["title"] for a in v["actions"])
     return (
         "Ты ведущий русскоязычной RPG Nexus. 2387 год. Опиши только видимую сцену "
