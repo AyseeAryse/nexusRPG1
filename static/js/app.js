@@ -1779,7 +1779,7 @@ async function renderShopPanel(container) {
 
         // Group by category
         const categories = {};
-        const CAT_NAMES = {weapons:'⚔️ ОРУЖИЕ', armor:'🛡 БРОНЯ', implants:'🧬 ИМПЛАНТЫ', gadgets:'🔧 ГАДЖЕТЫ', consumables:'💊 РАСХОДНИКИ'};
+        const CAT_NAMES = {weapons:'⚔️ ОРУЖИЕ', armor:'🛡 БРОНЯ', implants:'🧬 ИМПЛАНТЫ', gadgets:'🔧 ГАДЖЕТЫ', consumables:'💊 РАСХОДНИКИ', materials:'📦 МАТЕРИАЛЫ'};
         items.forEach(i => {
             if (!categories[i.category]) categories[i.category] = [];
             categories[i.category].push(i);
@@ -1936,6 +1936,14 @@ async function renderWorldPanel(container) {
                 line('Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
                 line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
             }
+            if (trade.minerals) {
+                const ore = trade.minerals;
+                line('Руда: ' + ore.ore_in_stock + ' на складе, ' + ore.inbound_ore + ' в пути. Лом: ' + ore.scrap_in_stock + '.');
+                if (ore.primary_exhausted) line('Основная выработка исчерпана.');
+                line('Партия ремкомплектов: ' + (trade.parts_price === null ? 'нет в продаже' : trade.parts_price + ' ₡'));
+                for (const site of ore.sources) line(site.name + ': ' + site.status);
+            }
+            if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
             for (const ship of trade.in_transit || []) {
                 line(ship.from + ' → ' + ship.to + ': ' + ship.goods + ' × ' + ship.qty + ' · ожидается в день ' + ship.eta);
             }

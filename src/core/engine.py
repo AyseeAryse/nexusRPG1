@@ -26,6 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
+from src.systems import mineral_market
 from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
@@ -1805,6 +1806,8 @@ class GameEngine:
                 household_charges.install(self.state)
                 solar_exchange.install(self.state, self.kb.get_file(solar_exchange.FILE),
                                        supply.data(self.kb, "TRADE_ROUTES_MASTER"), self.streets, day)
+                mineral_market.install(self.state.solar_exchange, self.state,
+                                       self.kb.get_file(mineral_market.FILE), day)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():

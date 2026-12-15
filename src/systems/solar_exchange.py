@@ -6,6 +6,7 @@ never increment stock. Events do not need a hero or individual jobs.
 """
 from copy import deepcopy
 
+from . import mineral_market as minerals
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -115,18 +116,19 @@ def dispatch(m, s, lane, day, capacity):
     shortage = max(0, target - on_hand - underway)
     reserve = m["cfg"]["protected_local_cash"].get(dst, 0)
     budget = ledger.balance(j, buyer) - reserve
+    unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo == "parts" else 0)
     qty = min(shortage, available, capacity, lane["limit"],
-              max(0, (budget - lane["freight"]) // lane["unit_price"]))
+              max(0, (budget - lane["freight"]) // unit_price))
     if qty <= 0:
         return None
     event = f"solar:{lane['id']}:{day}"
-    cost = qty * lane["unit_price"] + lane["freight"]
+    cost = qty * unit_price + lane["freight"]
     ledger.transfer(j, event + ":reserve", buyer, ESCROW, cost, moment(day),
                     "Средства зарезервированы под отгруженный товар", event)
     m["stock"][source_store] -= qty
     shipment = {"id":event, "seller":seller, "buyer":buyer, "route":lane["route"],
                 "origin":src, "destination":dst, "cargo":cargo, "qty":qty,
-                "sent":day, "due":day + lane["days"], "value":qty * lane["unit_price"],
+                "sent":day, "due":day + lane["days"], "value":qty * unit_price, "unit_price":unit_price,
                 "freight":lane["freight"],
                 # Service costs are earned by local cooperative handlers, not a permanent money sink.
                 "handler":acct["belt"] if lane["route"] in ("ROUTE-MC", "ROUTE-LB") else acct["mars"]}
@@ -187,22 +189,27 @@ def production(s, m, day):
     # tooling first, then uses its finite local mineral concession.
     parts = 0
     if p["belt_local_food"] - m["belt_unfed"] >= p["belt_food_to_run"]:
-        parts = min(p["belt_batch_max"], stock["belt_scrap"] + stock["belt_ore"],
+        market = m.get(minerals.KEY)
+        parts = min(p["belt_batch_max"], stock["belt_scrap"] + stock["belt_ore"] + (market["ore"] if market else 0),
                     max(0, 12 - stock["belt_parts"]))
         budget = ledger.balance(j, accounts["belt"])
         recycled = min(parts, stock["belt_scrap"], budget // p["belt_reclaim_work_cost"])
-        new = min(parts - recycled, stock["belt_ore"],
-                  (budget - recycled * p["belt_reclaim_work_cost"]) // p["belt_ore_work_cost"])
-        parts = new + recycled
+        raw_budget = (budget - recycled * p["belt_reclaim_work_cost"]) // p["belt_ore_work_cost"]
+        new = min(parts - recycled, stock["belt_ore"], raw_budget)
+        purchased = min(parts - recycled - new, market["ore"] if market else 0, raw_budget - new)
+        parts = new + recycled + purchased
         if parts:
-            cost = recycled * p["belt_reclaim_work_cost"] + new * p["belt_ore_work_cost"]
+            cost = recycled * p["belt_reclaim_work_cost"] + (new + purchased) * p["belt_ore_work_cost"]
             ref = f"solar:workshop:{day}"
             ledger.transfer(j, ref, accounts["belt"], BELT_OPERATIONS, cost, moment(day),
                             "Оплачена добыча или переработка под принятые партии", ref)
         stock["belt_scrap"] -= recycled
-        stock["belt_ore"] -= parts - recycled
+        stock["belt_ore"] -= new
+        if purchased:
+            market["ore"] -= purchased
+            market["used"] += purchased
         amount(m, "used_scrap", recycled)
-        amount(m, "used_ore", parts - recycled)
+        amount(m, "used_ore", new)
         stock["belt_parts"] += parts
         amount(m, "made_belt_parts", parts)
     return crop, parts
@@ -218,10 +225,12 @@ def open_day(s, day):
     m["active"] = True
     cfg = m["cfg"]
     recent = accept(s, m, day)
+    minerals.receive(s, m, day, moment(day))
     report = None
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
         crop, parts = production(s, m, day)
+        minerals.purchase(s, m, day, moment(day))
         cap = dict(cfg["route_capacity"])
         elapsed = day - m["epoch"]
         blocked = set()
@@ -265,7 +274,10 @@ def open_day(s, day):
 
 
 def public_order(row):
-    return {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
+    result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
+    if row["cargo"] == "parts" and "value" in row:
+        result["unit_price"] = row.get("unit_price", row["value"] // row["qty"])
+    return result
 
 
 def ration_import(s):
@@ -357,7 +369,12 @@ def feed(s):
             day = report["day"] - m["epoch"]
             rows.append({"id":f"solar:{day}", "day":day, "kind":"logistics", "source":SOURCE,
                          "text":" ".join(lines)})
-    return rows
+    if key == "belt" and minerals.KEY in m:
+        for index, entry in enumerate(m[minerals.KEY]["notices"]):
+            day = entry["day"] - m["epoch"]
+            rows.append({"id":f"mineral:{day}:{index}", "day":day, "kind":"industry",
+                         "source":"Церера · промышленный бюллетень", "text":entry["text"]})
+    return sorted(rows, key=lambda row:row["day"])
 
 
 def view(s):
@@ -369,7 +386,8 @@ def view(s):
     data = {
         "node":label(m, key), "day":m["last_day"] - m["epoch"],
         "in_transit":[{"from":label(m,r["origin"]), "to":label(m,r["destination"]),
-                       "goods":goods(r["cargo"]), "qty":r["qty"], "eta":r["due"] - m["epoch"]}
+                       "goods":goods(r["cargo"]), "qty":r["qty"], "eta":r["due"] - m["epoch"],
+                       **({"price":r["unit_price"]} if r.get("unit_price") else {})}
                       for r in pending[:8]],
     }
     if key in ("mars","belt"):
@@ -378,6 +396,13 @@ def view(s):
         data["parts_stock"] = m["stock"][f"{key}_parts"]
         data["ration_price"] = price(m, key) if data["food_stock"] else None
         data["retail_district"] = m["retail_districts"][key]
+    sector = minerals.overview(m)
+    if sector and key == "belt":
+        data["minerals"] = sector
+        data["parts_price"] = parts_price(m) if data["parts_stock"] else None
+    if sector and key in ("mars", "moon"):
+        lane = next(l for l in m["cfg"]["lanes"] if l["from"] == "belt" and l["to"] == key and l["cargo"] == "parts")
+        data["parts_quote"] = lane["unit_price"] + sector["parts_markup"]
     ch = s.character
     if ch.get("specialization") == "SPEC_PILOT":
         data["role_note"] = "Диспетчерский обзор: расписание показывает реальные рейсы. Место экипажа уточняют у оператора."
@@ -398,6 +423,13 @@ def prompt(s):
         data.append(rows[-1]["text"])
     if "food_stock" in v:
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
+    if "minerals" in v:
+        x = v["minerals"]
+        data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
+        if x["primary_exhausted"]:
+            data.append("Основная выработка исчерпана и не восстановится.")
+    if "parts_quote" in v:
+        data.append(f"Текущая расчётная цена промпартии с Цереры {v['parts_quote']} ₡, это не гарантированный рейс.")
     data.append("Не придумывай отгрузки, деньги и полномочия. Дата прибытия в расписании не является приёмкой.")
     return data
 
@@ -412,7 +444,7 @@ def check(s):
     balances = {
         "mars_food": opening["mars_food"] + g("made_mars_food",0) - g("eaten_mars_food",0) - g("sent_mars_food",0) - g("sold_mars_food",0),
         "belt_food": opening["belt_food"] + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
-        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0),
+        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sold_belt_parts",0),
         "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) - g("used_mars_parts",0),
         "moon_parts": opening["moon_parts"] + g("received_moon_parts",0) - g("used_moon_parts",0),
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
@@ -429,6 +461,7 @@ def check(s):
             g(f"received_{key}_{cargo}",0) for key in destinations)
         balances[f"ongoing_{cargo}"] = needed
     return {
+        **minerals.check(s, m),
         "solar_stock": all(st[k] == n and n >= 0 for k, n in balances.items() if not k.startswith("ongoing_")),
         "solar_in_transit": all(n == sum(r["qty"] for r in m["orders"] if r["cargo"] == k.removeprefix("ongoing_"))
                                 for k,n in balances.items() if k.startswith("ongoing_")),
@@ -444,6 +477,12 @@ def check(s):
 
 
 RETAIL_ITEM = "SOLAR_COOP_RATION"
+PART_ITEM = "SOLAR_WORKSHOP_LOT"
+MANAGED_ITEMS = (RETAIL_ITEM, PART_ITEM)
+
+
+def parts_price(m):
+    return 110 + minerals.mark_up(m)
 
 
 def price(m, key):
@@ -469,19 +508,30 @@ def offers(s, items):
         items.append({"id": RETAIL_ITEM, "category": "consumables", "name": "Кооперативный рацион",
                       "price": price(m, key), "base_price": 8, "rarity":"common",
                       "stats":"Пайковая партия с местного склада", "stock":m["stock"][f"{key}_food"]})
+    if on_market(s, m, key) and key == "belt" and minerals.overview(m) and m["stock"]["belt_parts"]:
+        items.append({"id":PART_ITEM, "category":"materials", "name":"Партия ремкомплектов Цереры",
+                      "price":parts_price(m), "base_price":110, "rarity":"common",
+                      "stats":"Партия из того же склада, что снабжает Луну и Марс", "stock":m["stock"]["belt_parts"]})
     return items
 
 
 def sale(s, item, minute):
-    if item["id"] != RETAIL_ITEM:
+    if item["id"] not in MANAGED_ITEMS:
         return False
     m, key = local_market(s)
-    if (not m or not on_market(s, m, key) or m["stock"][f"{key}_food"] < 1
-            or item["price"] != price(m, key)):
-        raise ValueError("Invalid managed ration quote")
-    event = f"solar:retail:{key}:{m['totals'].get(f'sold_{key}_food', 0) + 1}"
-    ledger.transfer(s.economic_ledger, event, "hero:wallet", m["cfg"]["operating_accounts"][key], item["price"],
-                    minute, "Выдана партия кооперативного рациона", event, wallet=s.character)
-    m["stock"][f"{key}_food"] -= 1
-    amount(m, f"sold_{key}_food", 1)
+    is_part = item["id"] == PART_ITEM
+    if not m or not on_market(s, m, key) or (is_part and (key != "belt" or not minerals.overview(m))):
+        raise ValueError("Invalid managed trade location")
+    cargo = "parts" if is_part else "food"
+    stock = f"{key}_{cargo}"
+    quoted = parts_price(m) if is_part else price(m, key)
+    if m["stock"][stock] < 1 or item["price"] != quoted:
+        raise ValueError("Invalid managed trade quote")
+    counter = f"sold_{stock}"
+    series = f"{key}:parts" if is_part else key
+    event = f"solar:retail:{series}:{m['totals'].get(counter, 0) + 1}"
+    ledger.transfer(s.economic_ledger, event, "hero:wallet", m["cfg"]["operating_accounts"][key], quoted,
+                    minute, "Выдана складская партия на местном рынке", event, wallet=s.character)
+    m["stock"][stock] -= 1
+    amount(m, counter, 1)
     return True

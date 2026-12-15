@@ -508,7 +508,7 @@ def api_shop_sell():
     if inv_index < 0 or inv_index >= len(engine.state.inventory):
         return jsonify({"error": "Предмет не найден в инвентаре"}), 404
     item = engine.state.inventory[inv_index]
-    if item.get("id") == solar_exchange.RETAIL_ITEM:
+    if item.get("id") in solar_exchange.MANAGED_ITEMS:
         return jsonify({"error": "Распределённые кооперативные пайки не выкупают обратно."}), 400
     # Find base price
     from src.world.simulation import BASE_SHOP_ITEMS
