@@ -1,4 +1,8 @@
 {
+  "incident_rules": [
+    {"id": "public_backlog", "min_queue": 6, "headline": "Работы накопились к расчёту"},
+    {"id": "repair_backlog", "skill": "engineering", "min_queue": 7, "headline": "Мастерская не успевает закрыть текущие заявки"}
+  ],
   "orbit": {
     "status": "Игровые параметры местных подрядчиков. Не утверждает историю, географию и руководство организаций.",
     "offices": [

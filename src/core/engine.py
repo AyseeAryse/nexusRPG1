@@ -25,6 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
+from src.systems import district_incidents
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
@@ -547,6 +548,25 @@ class GameEngine:
         if action.strip().startswith(ghetto.PREFIX):
             return {"immediate": {"error":"Этот ход закрытой главы больше недоступен.", "game_state": self._get_client_state()}}
 
+        if district_incidents.requested(action.strip()) and not mvp.state_for(self.state):
+            street = self._city_view() if not self.combat_engine.in_combat else None
+            event = (street or {}).get("incident") or {}
+            option = district_incidents.matching(event, action.strip())
+            if not option:
+                titles = [a["title"] for a in event.get("actions", ())]
+                hint = event.get("hint") or "Здесь нет доступного обращения по текущей очереди."
+                return {"immediate": {"error": hint + (" Доступно: " + "; ".join(titles) if titles else ""),
+                                      "game_state": self._get_client_state()}}
+            zone = self.streets[tuple(self.state.current_location.get(f) for f in citylife.GEO)]
+            area = households.district(self.state, zone)
+            action = option["title"]
+            result = district_incidents.apply(
+                self.state, zone, area, option, continuity.record,
+                citylife.day_at(self._campaign_minute()),
+            )
+            self.state.conversation_history.append({"role":"user", "content":action})
+            return {"immediate": self._finish_timed_action(action, *result)}
+
         routed = mvp.route(self, action.strip())
         if routed is not None:
             return {"immediate": routed}
@@ -1032,6 +1052,17 @@ class GameEngine:
             parts.extend(filter(None, [street["look"], street["task"]]))
             district = street.get("community", {})
             parts.extend(district.get("bulletin", [])[-1:])
+            pressure = street.get("incident", {})
+            if pressure.get("current"):
+                parts.append("Публичная доска предприятий · " + pressure["current"]["public"])
+                if pressure.get("witness"):
+                    parts.append(pressure["witness"])
+                parts.append("Доступные подтверждённые варианты · " +
+                             "; ".join(x["title"] for x in pressure["actions"]))
+                parts.append("Не называй слова дежурного фактом закрытия заявки. Утверждай итоги только из расчёта.")
+            if pressure.get("receipts"):
+                parts.append("Подтверждённая сводка района · " + pressure["receipts"][-1]["text"])
+
             if district.get("visit"):
                 parts.extend(street["people"])
                 parts.extend(district["visit"])
@@ -1638,7 +1669,10 @@ class GameEngine:
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():
             return None
-        return citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+        view = citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
+        if mvp.state_for(self.state):
+            view.pop("incident", None)  # The older authored playtest has its own UI/actions.
+        return view
 
     def _install_streets(self, outposts=None):
         self.galaxy_map = GalaxyMap(outposts)

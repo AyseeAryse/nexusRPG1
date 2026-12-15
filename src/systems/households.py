@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import lifetimes, supply
+from . import lifetimes, supply, district_incidents
 
 DAY = 1440
 BLOCK = 5
@@ -269,15 +269,35 @@ def advance(state, catalog, now, day, expire):
         return
     target = (day - mem["epoch"]) // BLOCK
     for block in range(mem["blocks"] + 1, target + 1):
-        expire(state, (mem["epoch"] + block * BLOCK) * DAY + 480)
         stamp = mem["epoch"] + block * BLOCK
+        pending_reports = []
+        # Capture yesterday's actual public surcharge before supply, votes or
+        # queues change; after settlement get the price from the same function.
+        for zone in catalog.values():
+            area = district(state, zone)
+            old = area.get("pressure_incident")
+            if old:
+                i = old["site"]
+                pending_reports.append((zone, area, old, area["firms"][i]["queue"], bonus(state, zone, i)))
+        expire(state, stamp * DAY + 480)
         supply.deadline(state, stamp)
         supply.settle(state, stamp)
         lifetimes.drift(state, stamp)
         for zone in catalog.values():
-            settle(district(state, zone), zone, block)
+            area = district(state, zone)
+            settle(area, zone, block)
+            district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480)
         regional_orders(state, catalog, block)
         mem["blocks"] = block
+        for zone, area, old, before, old_bonus in pending_reports:
+            receipt = district_incidents.after_settlement(
+                state, zone, area, old, before, old_bonus, block, bonus,
+            )
+            if receipt:
+                # Record only an incident the player encountered; the world's
+                # public board remains correct for all other districts.
+                from . import continuity
+                continuity.record(state, stamp, receipt, "district_result")
     guest = mem.get("guest")
     if guest and (
         now >= guest["until"] or state.current_location.get("place") != guest["address"]

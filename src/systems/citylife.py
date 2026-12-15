@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor, households, continuity, lifetimes
+from . import corridor, households, continuity, lifetimes, district_incidents
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -182,6 +182,7 @@ def build(galaxy, data, archetypes):
             look=z["look"],
             sites=sites,
             archetypes=available,
+            incident_rules=data.get("incident_rules", []),
             stories=[
                 s for s in data["households"] if s["region"] in ("Все", z["planet"])
             ],
@@ -341,6 +342,9 @@ def view(state, catalog, creation, now):
     if not here:
         result["life"] = continuity.scene(state, zone, None, [], rows, now, day, PREFIX)
         households.household_view(state, zone, now, day, result, button, citizen)
+        area = households.district(state, zone)
+        if area:
+            result["incident"] = district_incidents.view(state, zone, area, None, [], now, households.bonus)
         return result
     i, j, site, r, tags, rank = here
     if (
@@ -401,6 +405,9 @@ def view(state, catalog, creation, now):
         state, zone, here, present, rows, now, day, PREFIX
     )
     households.household_view(state, zone, now, day, result, button, citizen)
+    area = households.district(state, zone)
+    if area:
+        result["incident"] = district_incidents.view(state, zone, area, here, present, now, households.bonus)
     return result
 
 

@@ -786,7 +786,9 @@ def api_implant_remove():
 @app.route("/api/world")
 def api_world():
     """Get current world state — news, rumors, economy."""
+    street = engine._city_view() or {}
     return jsonify({
+        "district_news": (street.get("incident") or {}).get("receipts", []),
         "news_history": engine.state.world_sim.news_history[-5:],
         "price_modifier": engine.state.world_sim.price_modifier,
         "instability": engine.state.world_sim.instability,

@@ -1789,8 +1789,20 @@ async function renderWorldPanel(container) {
             html += `<div class="world-news-item">${ctx.atmosphere}</div>`;
         }
 
-        if (!html) html = '<div class="empty-state">Пока нет событий</div>';
+        if (!html && !data.district_news?.length) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        if (data.district_news?.length) {
+            const local = document.createElement('section');
+            const title = document.createElement('h4');
+            title.textContent = 'Районная доска · подтверждено';
+            local.append(title);
+            for (const entry of [...data.district_news].reverse()) {
+                const item = document.createElement('p');
+                item.textContent = entry.text;
+                local.append(item);
+            }
+            container.prepend(local);
+        }
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
 }
 
@@ -2999,6 +3011,19 @@ function renderCity(city) {
         return node;
     }
     const community = city.community;
+    const incident = city.incident;
+    if (incident?.current) {
+        const card = add('div', '');
+        card.className = 'home-visit';
+        add('h4', incident.current.headline, card);
+        add('p', incident.current.public, card);
+        add('small', 'Источник: районная доска · ' + incident.current.address, card);
+        if (incident.witness) add('p', incident.witness, card);
+        if (incident.hint) add('small', incident.hint, card);
+        for (const action of incident.actions) button(action, action.title, card);
+        const destination = city.rooms.find(room => !room.current && room.address === incident.current.address);
+        if (destination) button(destination, 'К предприятию', card);
+    }
     if (city.task) add('strong', city.task);
     if (community?.homes.some(row => row.includes('есть новости'))) add('strong', 'У знакомых есть новости. Приглашения на районной доске.');
     if (community?.visit.length) {
@@ -3064,6 +3089,10 @@ function renderCity(city) {
         add('strong', 'Загрузка предприятий', group);
         community.firms.forEach(line => add('p', line, group));
         community.bulletin.slice().reverse().forEach(line => add('small', line, group));
+        if (incident?.receipts.length) {
+            add('strong', 'Подтверждённые итоги очереди', group);
+            incident.receipts.slice().reverse().forEach(row => add('p', row.text, group));
+        }
         const skip = city.actions.find(a => a.op === 'skip');
         if (skip) {
             add('small', 'Время пойдёт до 08:00 дня расчёта. Счета и сроки продолжат действовать.', group);
