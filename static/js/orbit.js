@@ -46,7 +46,7 @@ function renderDesk(state) {
         add('strong', mvp.title, 'order-title');
         add('p', mvp.status);
         add('p', mvp.note);
-        for (const chapter of [mvp.followup, mvp.school].filter(Boolean)) {
+        for (const chapter of [mvp.followup, mvp.school?.dispatch || mvp.school].filter(Boolean)) {
             const story = add('section', '', 'mvp-followup');
             story.append(desktopElement('strong', chapter.title), desktopElement('p', chapter.note));
             if (chapter.issuance) story.append(desktopElement('p', chapter.issuance.note, 'mvp-issuance'));

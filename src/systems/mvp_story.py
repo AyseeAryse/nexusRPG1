@@ -3,7 +3,7 @@
 Local playtest canon only. No patron grants clearance outside their remit.
 """
 
-from . import corridor
+from . import corridor, mvp_sample
 
 TITLE = "Девять секунд"
 DEADLINE = 9
@@ -41,7 +41,7 @@ FOLLOW = {
     "private": ("school", "Проверить независимый замер", "Саэ включает две дорожки без человеческих голосов. На обеих один щелчок. Дзюн пишет на доске: «Это прибор, не пациент»."),
     "share": ("waiting", "Прочитать отчёт Ито о закрытом занятии", "Ито показывает отметку о возврате учебной копии. Девять секунд прослушали один раз; запись в школе недоступна. Основной файл остался у Ито."),
 }
-VERBS += tuple(v[1] for v in FOLLOW.values())
+VERBS += tuple(v[1] for v in FOLLOW.values()) + mvp_sample.VERBS
 
 
 def root_for(character):
@@ -78,9 +78,11 @@ def actions(role, character, m, now, room):
     choice = case.get("choice")
     if choice:
         follow = FOLLOW.get(choice)
+        mins_left = m["start"] + today * corridor.DAY - now
+        available = mvp_sample.actions(case, room, today, mins_left)
         if follow and not case.get("seen") and today >= case["ready"] and room == follow[0]:
-            return [(follow[1], 10)]
-        return []
+            available.append((follow[1], 10))
+        return available
     if not 4 <= today < DEADLINE:
         return []
     if not case:
@@ -122,21 +124,28 @@ def view(role, character, m, now):
     else:
         note, places = "Ито подтвердила: пациент разрешил один закрытый разбор девяти секунд. У Саэ реши, передавать ли это согласие или обойтись новым замером. Полная запись не передаётся.", [PLACES["school"]]
     return {"title": TITLE, "note": note, "destinations": places, "choice": choice,
-            "source": case.get("source"), "seen": bool(case.get("seen"))}
+            "source": case.get("source"), "seen": bool(case.get("seen")),
+            **({"dispatch": dispatch} if (dispatch := mvp_sample.view(case)) else {})}
 
 
 def advance(run, m, now):
     case = m.get("school_case")
-    if case and not case.get("choice") and _today(m, now) >= DEADLINE:
+    if not case:
+        return False
+    today = _today(m, now)
+    expired = not case.get("choice") and today >= DEADLINE
+    if expired:
         case["choice"] = "missed"
         corridor.record(run, f"{TITLE} · {RESULT['missed']}")
-        return True
-    return False
+    shifted = mvp_sample.advance(run, case, today)
+    return expired or shifted
 
 
 def apply(run, character, m, verb, now):
     # mvp.route has already restricted actions to location, role, origin and time.
     case = m.setdefault("school_case", {})
+    if verb in mvp_sample.VERBS:
+        return mvp_sample.apply(run, case, verb, _today(m, now))
     if verb == OPEN:
         case["opened"] = True
         msg = ("Саэ Мори придерживает учебную дверь плечом. На контрольной пробе слышен чужой голос, "
