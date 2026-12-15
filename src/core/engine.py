@@ -25,7 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -598,6 +598,14 @@ class GameEngine:
         if routed is not None:
             return {"immediate": routed}
 
+        if action.strip().startswith(heir_freight.PREFIX):
+            result = heir_freight.act(self, self._campaign_minute(), action.strip())
+            if not result:
+                return {"immediate": {"error": "Нет действующего мандата, открытого окна или доступного способа оплаты.",
+                                      "game_state": self._get_client_state()}}
+            self.state.conversation_history.append({"role": "user", "content": action.strip().rsplit(" [", 1)[0]})
+            return {"immediate": self._finish_timed_action(action.strip(), *result)}
+
         if action.strip().startswith(academic.PREFIX):
             result = None
             if self.state.phase == "playing" and not self.combat_engine.in_combat:
@@ -1005,6 +1013,11 @@ class GameEngine:
                          f"Допуск: {academic_case['access'] or 'слушание не завершено'}.")
             if academic_case["evidence"]:
                 parts.append("Известный герою документ: " + academic_case["evidence"])
+
+        freight = heir_freight.view(self, self._campaign_minute())
+        if freight:
+            parts.append("Подтверждённые факты о совете: " + heir_freight.facts(freight))
+            parts.append("Не выдумывай оплату, мандаты и приёмку. Кошелёк и бюджет компании не взаимозаменяемы.")
 
         # ─── WORLD CONTEXT (conditional, ~200 chars) ───
         if wc:
@@ -1638,6 +1651,7 @@ class GameEngine:
             "mvp": mvp.view(self),
             "ghetto": ghetto.view(self),
             "ghetto_history": self.state.ghetto["journal"][:] if self.state.ghetto else [],
+            "heir_freight": heir_freight.view(self, self._campaign_minute()),
             "academic_case": academic.view(self.state, self._campaign_minute()),
             "regional_notice": calendar_sim.public_notice(self.state.regional_calendar, self.state.current_location),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
@@ -1693,6 +1707,18 @@ class GameEngine:
                 self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
+        if episode == heir_freight.EPISODE or (
+            episode is None and heir_freight.eligible(self.state.character)
+        ):
+            intro = heir_freight.install(self, self._campaign_minute())
+            if intro:
+                self.state.character["name"] = character_name
+                self.state.phase = "playing"
+                self._install_households()
+                self.state.conversation_history.append({"role": "assistant", "content": intro})
+                return {"narrative": intro, "game_state": self._get_client_state()}
+            if episode == heir_freight.EPISODE:
+                return {"error": "Для этого старта нужен совершеннолетний корпоративный наследник."}
         if episode is not None:
             if episode != critical_shipment.EPISODE_ID:
                 return {"error": "Эпизод не найден."}
@@ -1822,7 +1848,8 @@ class GameEngine:
             # Only the public lunar board may show the location's actual stock.
             board = lunar_filters.view(self.state)
             view["reserve"] = board["stock"] if board else None
-        if not local or progress["stage"] not in ("briefing", "reviewed"):
+        if (progress.get("broker") == heir_freight.KEY or not local
+                or progress["stage"] not in ("briefing", "reviewed")):
             view["actions"] = []
         return view
 
@@ -1834,9 +1861,13 @@ class GameEngine:
         if not progress or "opened_minute" not in progress or progress["stage"] == "arrived":
             return
         content = self.kb.get_file(critical_shipment.CONTENT_FILE)
-        if not content or not critical_shipment.update_timetable(progress, content, self._campaign_minute()):
+        if not content:
             return
-        if progress["route"] == "decline":
+        arrived = critical_shipment.update_timetable(progress, content, self._campaign_minute())
+        if progress.get("broker") == heir_freight.KEY:
+            heir_freight.notice(self.state)
+            return  # A sponsor is not the technician; never pay technician rewards.
+        if not arrived or progress["route"] == "decline":
             return
         route = content["routes"][progress["route"]]
         quest = QuestTracker.create_quest(

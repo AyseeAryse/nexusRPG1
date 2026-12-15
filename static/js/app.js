@@ -74,6 +74,7 @@ function showScreen(id) {
         screen.classList.add('active');
         if (id === 'menu') { drawer(false); closeSidePanel(); checkAIStatus(); }
         if (id === 'mvp-start') document.getElementById('mvp-role-home')?.focus();
+        if (id === 'heir-start') document.getElementById('heir-player-name')?.focus();
         if (id === 'ghetto-start') document.getElementById('ghetto-player-name')?.focus();
         if (id === 'char-create') initCharCreation();
         if (id === 'game') { closeSidePanel(); document.getElementById('today').scrollTop=0; }
@@ -95,6 +96,13 @@ async function startGhettoChild() {
     if (!name) return;
     startEpisode = null;
     await startCharacterSession(name, {name, age:12, origin:'ORIGIN_EARTH_GHETTO_CHILD', specialization:''});
+}
+
+async function startHeir() {
+    const name = document.getElementById('heir-player-name').value.trim();
+    if (!name) return;
+    startEpisode = 'heir_freight';
+    await startCharacterSession(name, {name, age:27, origin:'ORIGIN_EARTH_CORP_HEIR', specialization:''});
 }
 
 // ---- Boot Sequence ----
@@ -1225,6 +1233,7 @@ function updateGameUI(state) {
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
     renderAcademic(state.academic_case);
+    renderHeir(state.heir_freight);
     renderDistrict(state.corridor);
     renderOpening(state.citylife?.opening);
     renderCity(state.citylife);
@@ -1272,6 +1281,30 @@ function renderAcademic(caseView) {
     setText('academic-status', status);
     setText('academic-document', caseView.evidence || '');
     caseView.actions.forEach(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${choice.label} · ${choice.minutes} мин`;
+        button.addEventListener('click', () => sendAction(choice.action, choice.label));
+        choices.appendChild(button);
+    });
+}
+
+function renderHeir(freight) {
+    const panel = document.getElementById('heir-panel');
+    const choices = document.getElementById('heir-choices');
+    panel.classList.toggle('hidden', !freight);
+    choices.replaceChildren();
+    if (!freight) return;
+    setText('heir-title', freight.title);
+    const balances = `Личные средства: ${freight.personal_cash} ₡ · Бюджет компании на рейс: ${freight.company_cash} ₡ · Мандат: ${freight.scope}.`;
+    setText('heir-status', freight.order ? balances : balances + ` Бронь закрывается через ${freight.minutes_left} мин.`);
+    const paidBy = {personal: 'из личных средств', company: 'из бюджета компании', regular: 'штатная приёмка без доплаты'};
+    const ship = freight.stage === 'arrived' ? 'Груз принят' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    setText('heir-notice', freight.order
+        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.`
+        : freight.notice || '');
+    freight.actions.forEach(choice => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn btn-sm';
