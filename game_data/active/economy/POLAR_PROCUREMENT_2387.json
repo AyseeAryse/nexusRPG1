@@ -1,0 +1,16 @@
+{
+  "status": "playtest_calibration",
+  "charter": "WB-085 / WB-088: общие лунные службы и смета пяти земных участников",
+  "signatory": "Япония · тестовое ассигнование южнополярной программы",
+  "treasury_opening": 3000,
+  "appropriation": {"freight": 1250, "maintenance": 1150},
+  "route": {
+    "capacity": 4,
+    "crew_per_voyage_day": 55,
+    "port_fixed": 120,
+    "handling_per_unit": 80,
+    "margin_bp": 1800,
+    "carrier_working_cash": 800
+  },
+  "maintenance_per_module": 44
+}

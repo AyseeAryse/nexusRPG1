@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import critical_shipment, supply
+from . import critical_shipment, polar_procurement, supply
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -74,8 +74,9 @@ def settle(s, day, block, content=None, extra_shift=False):
     old = w["stock"]
     delivered = inbound(s, w, content, day * critical_shipment.MINUTES_PER_DAY + 480)
     stock = old + delivered
-    repaired = min(max(0, w["reserve_target"] - stock),
+    requested = min(max(0, w["reserve_target"] - stock),
                    hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
+    repaired = polar_procurement.repair(s, requested, day * critical_shipment.MINUTES_PER_DAY + 480, block)
     stock += repaired
     # Fixed maintenance in existing districts; alternating order avoids a
     # permanent rich/poor district from a simple iteration artifact.
@@ -100,6 +101,8 @@ def settle(s, day, block, content=None, extra_shift=False):
         "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
         "extra_shift": bool(extra_shift),
     }
+    if requested > repaired:
+        row["unfunded_repairs"] = requested - repaired
     w["reports"] = (w["reports"] + [row])[-supply.RECEIPTS:]
 
 
@@ -121,6 +124,8 @@ def report(row):
             tag = "delay"
         text.append(f"Отложено замен: {len(row['unserved'])} ({', '.join(row['affected'])}). "
                     f"Аварийное обслуживание стоило домохозяйствам {row['cost']} ₡.")
+    if row.get("unfunded_repairs"):
+        text.append(f"Целевая смета не покрыла восстановление: {row['unfunded_repairs']} мод.")
     if row["extra_shift"]:
         text.append("На восстановление выделили дополнительную смену.")
     return {**row, "id": f"lunar:filters:{row['block']}", "kind": tag, "source": SOURCE, "text": " ".join(text)}
