@@ -598,6 +598,13 @@ class GameEngine:
         if routed is not None:
             return {"immediate": routed}
 
+        if (action.strip().casefold() == academic.SCENE_ACTION.casefold()
+                and self.state.phase == "playing" and not self.combat_engine.in_combat):
+            current = academic.view(self.state, self._campaign_minute())
+            if current:
+                return {"immediate": {"narrative": academic.scene(self.ai, current),
+                                      "game_state": self._get_client_state()}}
+
         if action.strip().startswith(academic.PREFIX):
             result = None
             if self.state.phase == "playing" and not self.combat_engine.in_combat:
@@ -996,14 +1003,12 @@ class GameEngine:
             "",
         ]
 
-        if academic_case and academic_case["role"] == "trainee":
+        if academic_case and academic_case["role"] in ("trainee", "clerk"):
             parts.append("## Слушание: «Кому принадлежит работа?»")
             parts.append("Не выдумывай новые документы, решения комиссии, права на практику или результаты действий по делу. "
                          "Для дела действуют только кнопки и приведённые факты.")
-            parts.append(f"Осталось минут: {academic_case['minutes_left']}. "
-                         f"Улика подана: {'да' if academic_case['submitted'] else 'нет'}. "
-                         f"Допуск: {academic_case['access'] or 'слушание не завершено'}.")
-            if academic_case["evidence"]:
+            parts.append(academic.facts(academic_case))
+            if academic_case.get("evidence"):
                 parts.append("Известный герою документ: " + academic_case["evidence"])
 
         # ─── WORLD CONTEXT (conditional, ~200 chars) ───
@@ -1681,9 +1686,10 @@ class GameEngine:
             self._install_households()
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
-        if episode == academic.EPISODE:
+        if episode in (academic.EPISODE, academic.CLERK_EPISODE):
             now = self._campaign_minute()
-            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now)
+            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now,
+                                   clerk=episode == academic.CLERK_EPISODE)
             if not intro:
                 return {"error": "Данные учебной программы не установлены."}
             self.state.character["name"] = character_name

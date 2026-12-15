@@ -85,7 +85,7 @@ function beginNewGame(episode = null) {
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
     const roles = { home:'Житель', city:'Служащий', tech:'Техник' };
     const role = /^(?:corridor|mvp)\/(home|city|tech)$/.exec(episode || '')?.[1];
-    setText('creation-intro', episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-intro', episode === 'academic_clerk' ? 'Академический мыс · выбери прошлое секретаря' : episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
     setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
 }
@@ -1269,8 +1269,24 @@ function renderAcademic(caseView) {
             status = `До слушания: ${caseView.minutes_left} мин. · ${caseView.submitted ? 'Улика в деле' : 'Улика не подана'}`;
         }
     }
+    if (caseView.role === 'clerk') {
+        const packet = {pending: 'Лаборатория отвечает', delivered: 'Выписка поступила, но ещё не зарегистрирована', registered: 'Выписка зарегистрирована', missing: 'Доказательства нет'};
+        status = caseView.decision
+            ? `Решение подписал ${caseView.decision.signed_by}. Допуск стажёра: ${caseView.decision.author ? 'открыт' : 'закрыт'}.`
+            : `Секретарь · До слушания: ${caseView.minutes_left} мин. · ${packet[caseView.packet]}`;
+    }
+    if (caseView.role === 'trainee') {
+        const roster = {scheduled: 'Запись на следующую смену откроется через 10 суток после слушания.', open: caseView.practical ? 'Запись на следующую смену открыта.' : 'Для записи нужна первая практика.', registered: 'Место в следующей смене закреплено.', closed: 'Запись на следующую смену закрыта.'};
+        if (roster[caseView.roster]) status += ' ' + roster[caseView.roster];
+    }
     setText('academic-status', status);
     setText('academic-document', caseView.evidence || '');
+    const look = document.createElement('button');
+    look.type = 'button';
+    look.className = 'btn btn-sm';
+    look.textContent = 'Осмотреть доску слушаний';
+    look.addEventListener('click', () => sendAction(look.textContent));
+    choices.appendChild(look);
     caseView.actions.forEach(choice => {
         const button = document.createElement('button');
         button.type = 'button';
