@@ -25,7 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -1705,6 +1705,7 @@ class GameEngine:
             self._install_households()
             if self.kb.get_file(critical_shipment.CONTENT_FILE):
                 self.state.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now}
+                self._install_polar_procurement()
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
         if episode == heir_freight.EPISODE or (
@@ -1715,6 +1716,7 @@ class GameEngine:
                 self.state.character["name"] = character_name
                 self.state.phase = "playing"
                 self._install_households()
+                self._install_polar_procurement()
                 self.state.conversation_history.append({"role": "assistant", "content": intro})
                 return {"narrative": intro, "game_state": self._get_client_state()}
             if episode == heir_freight.EPISODE:
@@ -1738,6 +1740,7 @@ class GameEngine:
             self.state.critical_shipment = {
                 "stage": "briefing", "route": None, "opened_minute": self._campaign_minute(),
             }
+            self._install_polar_procurement()
         opening = opening_flight.install(self)
         if opening:
             self.state.conversation_history.append({"role":"assistant","content":opening})
@@ -1766,6 +1769,11 @@ class GameEngine:
             self.state.conversation_history.append({"role": "assistant", "content": narrative})
             return {"narrative": narrative, "warning": result["error"], "game_state": self._get_client_state()}
         return result
+
+    def _install_polar_procurement(self):
+        if self.state.citylife.get(lunar_filters.KEY):
+            polar_procurement.install(self.state, self.kb.get_file(polar_procurement.FILE),
+                                      self.kb.get_file(critical_shipment.CONTENT_FILE), self._campaign_minute())
 
     def _install_households(self):
         day = citylife.day_at(self._campaign_minute())
@@ -1864,6 +1872,7 @@ class GameEngine:
         if not content:
             return
         arrived = critical_shipment.update_timetable(progress, content, self._campaign_minute())
+        polar_procurement.settle_shipment(self.state, progress, content)
         if progress.get("broker") == heir_freight.KEY:
             heir_freight.notice(self.state)
             return  # A sponsor is not the technician; never pay technician rewards.

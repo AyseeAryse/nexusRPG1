@@ -54,7 +54,7 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
             assert receipt["payee"] == heir_freight.CARRIER
             assert receipt["id"] == v["order"]["receipt_id"]
         else:
-            assert mode == "regular" and not journal["entries"]
+            assert mode == "regular" and heir_freight.PAYMENT not in journal["entries"]
         assert v["order"]["source"] == mode
         assert (v["units"], v["arrival_days"]) == (qty, day)
         assert (personal-v["personal_cash"], company-v["company_cash"]) == debits
@@ -115,6 +115,7 @@ def test_legacy_paid_wallet_is_imported_without_second_debit(game):
         saved = json.load(infile)
     city = saved["state"]["citylife"]
     del city[economic_ledger.KEY]
+    del city["polar_procurement"]  # This fiscal layer did not exist in NXR-03.
     case = city[heir_freight.KEY]
     case.update(version=1, cash=700)
     del case["order"]["receipt_id"]
@@ -126,4 +127,7 @@ def test_legacy_paid_wallet_is_imported_without_second_debit(game):
     assert v["personal_cash"] == cash and v["company_cash"] == 700
     assert v["receipt"]["imported"] and v["receipt"]["payer_before"] is None
     assert v["receipt"]["payee_after"] == 280
-    assert economic_ledger.reconcile(api.engine.state.citylife[economic_ledger.KEY])
+    api.engine._advance_time(10 * 1440)
+    journal = api.engine.state.citylife[economic_ledger.KEY]
+    assert set(journal["entries"]) == {heir_freight.PAYMENT}
+    assert economic_ledger.reconcile(journal)
