@@ -241,8 +241,22 @@ function renderConnections(state) {
     line(trade,'p', v.shipment, 'cargo-note');
     for (const g of v.groups) line(trade, 'p', g);
     actions(trade, 'trade');
+    if (v.reports?.length) {
+        const book = line(trade, 'section', '', 'supply-records');
+        line(book, 'h4', 'Последняя сверка · подтверждено');
+        const latest = v.reports.at(-1);
+        line(book, 'p', latest.text);
+        line(book, 'small', latest.source + ' · расчёт №' + latest.period);
+        const scene = line(book, 'button', 'Сцена у доски поставок', 'btn btn-sm');
+        scene.onclick = () => sendAction('Сцена у доски поставок');
+        if (v.reports.length > 1) {
+            const archive = line(book, 'details', '');
+            line(archive, 'summary', 'Предыдущие сверки');
+            v.reports.slice(0, -1).reverse().forEach(row => line(archive, 'p', '№' + row.period + ' · ' + row.text));
+        }
+    }
     if (v.news.length) {
-        line(trade, 'h4', 'Доска объявлений');
+        line(trade, 'h4', 'Объявления подрядчиков');
         [...v.news].reverse().forEach(text => line(trade, 'p', text));
     }
     line(trade,'small',v.longhaul);

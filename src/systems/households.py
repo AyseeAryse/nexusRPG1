@@ -106,11 +106,11 @@ def bonus(state, zone, i):
     )
 
 
-def settle(area, zone, block):
+def council(area, block):
     firms, homes = area["firms"], area["homes"]
-    seed = area["seed"]
-    rng = Random(seed * 1000003 + block)
-    # The three local groups bid for one measure, funded for a single period.
+    rng = Random(area["seed"] * 1000003 + block)
+    # Freeze the public decision before using it to fund work this morning.
+    # Supply and district payroll use the same vote, not two random draws.
     pressure = [
         sum(h["cash"] < 150 for h in homes),
         sum(max(0, f["queue"] - 4) for f in firms) // 2,
@@ -119,7 +119,12 @@ def settle(area, zone, block):
     votes = [min(4, p) + rng.randrange(3) for p in pressure]
     if area["backed"] is not None:
         votes[area["backed"]] += 4
-    winner = max(range(3), key=lambda i: votes[i])
+    return max(range(3), key=lambda i: votes[i]), rng
+
+
+def settle(area, zone, block, decision=None):
+    firms, homes = area["firms"], area["homes"]
+    winner, rng = decision if decision is not None else council(area, block)
     area["measure"] = winner
     area["influence"][winner] += 1
     area["backed"] = None
@@ -151,6 +156,7 @@ def settle(area, zone, block):
         expenses = (
             690
             + h["rent"]
+            + h.pop("meal_reserve", 0)
             - h.pop("meal_credit", 0)
             - h.pop("filter_credit", 0)
             + rng.randrange(6) * 20
@@ -260,7 +266,21 @@ def regional_orders(state, catalog, block):
             ) + f" · {title}. К сменам и новым поручениям +15 ₡ на пять суток."
         else:
             note += "До следующего расчёта доплат за очередь нет."
-        regions[planet] = dict(target=key if funded else None, news=note)
+        public = {
+            "id": f"regional:{planet}:{block}", "block": block, "source": f"Региональный бюллетень · {planet}",
+            "text": note, "district": title if funded else None, "bonus": 15 if funded else 0,
+            "votes": votes[winner], "total_votes": len(areas),
+        }
+        history = regions.get(planet, {}).get("reports", [])
+        regions[planet] = dict(target=key if funded else None, news=note,
+                               reports=(history + [public])[-3:])
+
+
+def regional_feed(state):
+    # Public by planet, including districts with no interactive citylife rooms.
+    return state.citylife.get("regions", {}).get(
+        state.current_location.get("planet"), {}
+    ).get("reports", [])
 
 
 def advance(state, catalog, now, day, expire):
@@ -281,14 +301,20 @@ def advance(state, catalog, now, day, expire):
                 pending_reports.append((zone, area, old, area["firms"][i]["queue"], bonus(state, zone, i)))
         expire(state, stamp * DAY + 480)
         supply.deadline(state, stamp)
-        supply.settle(state, stamp)
+        industry = mem["districts"].get("ind")
+        industry_vote = council(industry, block) if industry is not None and state.orbit else None
+        food_report = supply.settle(state, stamp, extra_shift=bool(industry_vote and industry_vote[0] == 1))
         lifetimes.drift(state, stamp)
         for zone in catalog.values():
             area = district(state, zone)
-            settle(area, zone, block)
-            district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480)
+            settle(area, zone, block, industry_vote if zone["key"] == "ind" else None)
+            district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,
+                                    supply.preparation_site(state, zone))
         regional_orders(state, catalog, block)
         mem["blocks"] = block
+        if food_report:
+            kitchen = next(zone for zone in catalog.values() if zone["key"] == "ind")
+            supply.record_projection(state, kitchen, food_report, bonus)
         for zone, area, old, before, old_bonus in pending_reports:
             receipt = district_incidents.after_settlement(
                 state, zone, area, old, before, old_bonus, block, bonus,

@@ -25,7 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents
+from src.systems import district_incidents, supply_scene
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
@@ -493,9 +493,6 @@ class GameEngine:
             self.state.game_time, self.state.current_location, tier
         )
 
-        if supply.local(self.state) and self.state.orbit["news"] and self.state.world_context.get("news"):
-            self.state.world_context["news"].insert(0, self.state.orbit["news"][-1])
-
         # === WORLD TICKER — major events ===
         world_events = self.world_ticker.tick(self.state)
         if world_events:
@@ -529,9 +526,10 @@ class GameEngine:
                 narrative += "\n\n"+notice
             self.state.conversation_history[-1]["content"] = narrative
         if supply.local(self.state) and period != self.state.orbit["period"]:
-            market = self.state.orbit
-            narrative += "\n\n" + market["summary"] + " " + market["news"][-1]
-            self.state.conversation_history[-1]["content"] = narrative
+            reports = supply.feed(self.state)
+            if reports:
+                narrative += "\n\n" + reports[-1]["source"] + " · " + reports[-1]["text"]
+                self.state.conversation_history[-1]["content"] = narrative
         self._tick_world()
         result = {"narrative": narrative, "game_state": self._get_client_state()}
         if dice:
@@ -548,9 +546,24 @@ class GameEngine:
         if action.strip().startswith(ghetto.PREFIX):
             return {"immediate": {"error":"Этот ход закрытой главы больше недоступен.", "game_state": self._get_client_state()}}
 
+        board_mode = supply_scene.mode(action)
+        if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
+            # The GM may choose tone, but both normal/streamed UI paths print
+            # the same untouched engine record and never advance the clock.
+            return {"immediate": {"narrative": supply_scene.read(self, board_mode),
+                                  "game_state": self._get_client_state()}}
+
         if district_incidents.requested(action.strip()) and not mvp.state_for(self.state):
             street = self._city_view() if not self.combat_engine.in_combat else None
             event = (street or {}).get("incident") or {}
+            if district_incidents.RECOGNIZE.get(district_incidents.clean(action)) == "help":
+                available = [a for a in event.get("actions", ()) if a["kind"] != "read"]
+                if available:
+                    return {"immediate": {
+                        "narrative": "Как именно вмешаться? Время пока не прошло.",
+                        "proposals": [a["label"] for a in available],
+                        "game_state": self._get_client_state(),
+                    }}
             option = district_incidents.matching(event, action.strip())
             if not option:
                 titles = [a["title"] for a in event.get("actions", ())]
@@ -968,7 +981,7 @@ class GameEngine:
             wc_parts = []
             if wc.get("atmosphere"): wc_parts.append(f"Атмосфера: {wc['atmosphere']}")
             if wc.get("background_npcs"): wc_parts.append(f"Фон: {wc['background_npcs']}")
-            if wc.get("news"): wc_parts.append(f"Новость: {wc['news'][0]}")
+            if wc.get("news"): wc_parts.append(f"Радиофон (не подтверждает местные события): {wc['news'][0]}")
             if wc.get("rumors"): wc_parts.append(f"Слух: {wc['rumors'][0]}")
             if wc_parts:
                 parts.append("## МИР СЕЙЧАС (впиши в сцену!):")
@@ -1029,6 +1042,9 @@ class GameEngine:
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
+        regional = households.regional_feed(self.state)
+        if regional:
+            parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])
         if loc.get("place"):
             parts.append("Текущее место · " + loc["place"])
         order = engineer_job.view(self.state, self.streets, self._campaign_minute())
@@ -1046,7 +1062,7 @@ class GameEngine:
                 parts.extend(filter(None, [life["job"], *life["diary"][-3:]]))
             if life.get("case"):
                 parts.append(life["case"])
-            if life.get("report"):
+            if life.get("report") and not regional:
                 parts.append(life["report"])
         if street and street["rooms"]:
             parts.extend(filter(None, [street["look"], street["task"]]))

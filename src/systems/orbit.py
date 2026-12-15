@@ -153,22 +153,17 @@ def view(e):
         f"Рационы · {o['stock']} на складе" if o["stock"] else "Рационы закончились"
     )
     result["stock"] = o["stock"]
-    if o["stock"]:
-        ration = next(
-            (
-                x
-                for x in district_factions.shop_offer(e)["items"]
-                if x["id"] == o["item"]
-            ),
-            None,
-        )
-        if ration and s.character["credits"] >= ration["price"]:
-            add("ration", f"Купить рацион на 3 дня · −{ration['price']} ₡", 5)
+    ration = next((x for x in district_factions.shop_offer(e)["items"]
+                   if x["id"] == o["item"]), None) if o["stock"] else None
+    result["ration_quote"] = ration["price"] if ration else None
+    if ration and s.character["credits"] >= ration["price"]:
+        add("ration", f"Купить рацион на 3 дня · −{ration['price']} ₡", 5)
     delta = supply.tariff(o) - 100
     result["market"] = (
         f"Сверка через {remaining // 1440} дн. {remaining % 1440 // 60} ч {remaining % 60} мин. "
         + (
-            (f"Поправка к цене {delta:+}%." if delta else "Обычная цена.")
+            (f"Рацион {ration['price']} ₡ · к базовой цене {delta:+}%."
+             if ration else "Рациона нет в кассе.")
             if o["stock"]
             else "Продажи приостановлены."
         )
@@ -180,11 +175,14 @@ def view(e):
     )
     if contract:
         result["shipment"] = (
-            f"В пути {contract['qty']} · {groups[contract['owner']]['name']}. Приёмка при следующей сверке."
+            f"{groups[contract['owner']]['name']} · {contract['qty']} партий. "
+            + ("Срок перенесён на следующую сверку. Поставка ещё не принята."
+               if contract.get("delayed") else "В пути. Приёмка при следующей сверке.")
         )
     result["news"] = o["news"][-5:]
-    if o.get("summary"):
-        result["news"].append(o["summary"])
+    result["reports"] = supply.feed(s)
+    if not result["reports"] and o.get("summary"):
+        result["news"].append(o["summary"])  # Legacy save, until next settlement.
     result["longhaul"] = (
         f"{o['route']} · до прибытия {o['import_day'] - campaign_day + 1} сут."
     )
@@ -211,7 +209,7 @@ def view(e):
         result["groups"].append(line)
         if o["support"] == g["id"]:
             result["news"].append("Подана рекомендация · " + g["name"])
-        if not active or not corridor.local(s) or o["support"]:
+        if not active or not corridor.local(s) or o["support"] or (contract and contract.get("delayed")):
             continue
         if remaining >= 100:
             add(
@@ -381,14 +379,9 @@ def prompt(e, action):
 
     facts = sorted(v["history"], key=relevance)[-5:]
     parts.extend(facts)
-    if "stock" in v:
-        parts.extend(
-            [
-                "Открытая сводка Нью-Токио · " + v["headline"],
-                v["shipment"],
-                *v["news"][-2:],
-            ]
-        )
+    parts.extend(supply.prompt(e.state))
+    if v.get("ration_quote") is not None:
+        parts.append(f"Текущая цена героя у кассы: {v['ration_quote']} ₡.")
     parts.extend(
         [
             "Возможные действия. Показывай как предложения, не объявляй выполненными.",
@@ -412,6 +405,7 @@ def propose(e, text, v):
     if order.get("move"):
         labels.insert(0, order["move"])
     labels += [x["label"] for x in street["rooms"] if not x["current"]]
+    labels += [x["label"] for x in (street.get("incident") or {}).get("actions", ())]
     if e.state.corridor:
         district = e._corridor_view()
         for group in (district, district["neighborhood"], district.get("season") or {}):

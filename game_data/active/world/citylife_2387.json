@@ -37,6 +37,7 @@
     "resource": "Пища",
     "item": "C_RATION_3D",
     "kg_per_lot": 20,
+    "delay_queue": 12,
     "histories": [
       {
         "title": "Последний рейс матери",

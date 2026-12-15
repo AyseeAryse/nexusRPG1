@@ -4,6 +4,11 @@ Only the small local contractors can fail, never the parent organizations.
 
 from . import corridor
 
+# Both public panels use the canonical settlement ledger, not simulated headlines.
+BLOCK = 5
+RECEIPTS = 4
+SOURCE = "Хозяйственная сводка Нью-Токио"
+
 
 def data(kb, name):
     raw = kb.get_file(name + ".json") or {}
@@ -52,6 +57,7 @@ def install(engine, day):
         "travel": travel,
         "route": route["name"],
         "news": [],
+        "delay_queue": cfg.get("delay_queue", 12),
         "memory": {},
         "contract": None,
         "support": "",
@@ -95,7 +101,11 @@ def tariff(o):
     return 125 if o["stock"] <= 3 else 90 if o["stock"] >= 14 else 100
 
 
-def offers(s, items):
+def ration_price(o, base_price):
+    return max(1, base_price * tariff(o) // 100)
+
+
+def offers(s, items, base_prices):
     if not local(s):
         return items
     o = s.orbit
@@ -103,7 +113,9 @@ def offers(s, items):
         if i["id"] == o["item"]:
             if not o["stock"]:
                 return [it for it in items if it["id"] != o["item"]]
-            i["price"] = max(1, i["price"] * tariff(o) // 100)
+            # This managed market follows settled stock, not global per-turn
+            # random headline inflation. Reputation can still change a quote.
+            i["price"] = ration_price(o, base_prices[i["id"]])
             i["stock"] = o["stock"]
     return items
 
@@ -128,6 +140,18 @@ def extra(state, zone, index):
     return 20 if o.get("hiring") == index else 0
 
 
+def preparation_site(s, zone):
+    o = s.orbit
+    if zone["key"] != "ind" or not o:
+        return None
+    contract = o["contract"]
+    if not contract or contract.get("delayed"):
+        return None
+    site = o["groups"][contract["owner"]]["site"]
+    firm = s.citylife["districts"]["ind"]["firms"][site]
+    return site if firm["queue"] >= o.get("delay_queue", 12) else None
+
+
 def suspended(s, key, index):
     return key == "ind" and any(
         g["site"] == index and g["until"] > s.orbit["period"]
@@ -135,11 +159,11 @@ def suspended(s, key, index):
     )
 
 
-def settle(s, day):
+def settle(s, day, extra_shift=False):
     o = s.orbit
     if not o or day < o["next"]:
         return
-    o["next"] += 5
+    o["next"] += BLOCK
     o["period"] += 1
     n = o["period"]
     area = s.citylife["districts"]["ind"]
@@ -147,10 +171,23 @@ def settle(s, day):
     groups = o["groups"]
     # The kitchen pays on delivery. Previous loads cannot be sold twice.
     inbound = o["contract"]
-    o["contract"] = None
-    delivered = 0
-    if inbound:
-        seller = groups[inbound["owner"]]
+    delivered = imported = meal_recipients = 0
+    carrier = groups[inbound["owner"]] if inbound else None
+    delayed = False
+    old_stock = o["stock"]
+    old_tariff = tariff(o)
+    if inbound and day >= inbound["due"]:
+        firm = firms[carrier["site"]]
+        # One overdue period at most. Ordinary completed jobs at this same
+        # firm (including district work) reduce the actual preparation load.
+        load = max(0, firm["queue"] - 2 * firm["jobs"] - 2 * extra_shift)
+        delayed = not inbound.get("delayed") and load >= o.get("delay_queue", 12)
+        if delayed:
+            inbound.update(delayed=True, due=o["next"])
+        else:
+            o["contract"] = None
+    if inbound and o["contract"] is None:
+        seller = carrier
         delivered = inbound["qty"]
         seller["budget"] += inbound["payment"]
         o["stock"] += delivered
@@ -160,32 +197,40 @@ def settle(s, day):
             remember(
                 s,
                 "tender",
-                f"Договор №{n - 1} закрыт. {seller['name']} доставила {delivered} партий.",
+                f"{seller['name']} · принято {delivered} партий. Поставку оплатили.",
             )
         if seller["id"] == "NF8":
             poorest = sorted(area["homes"], key=lambda h: h["cash"])[
                 : min(2, delivered)
             ]
+            meal_recipients = len(poorest)
             for home in poorest:
                 home["meal_credit"] = o["unit"]
-            post(o, "OPA · двум семьям зачли стоимость продуктов в расходах.")
+            post(o, f"OPA · продуктовых зачётов семьям: {meal_recipients}.")
         post(
             o,
-            f"{seller['name']} доставила {delivered} партий. Договор №{n - 1} закрыт.",
+            f"{seller['name']} · принято {delivered} партий; поставка оплачена.",
         )
     if day - o["start"] >= o["import_day"]:
         o["import_day"] += o["travel"]
-        o["stock"] += 8
-        o["imports"] += 8
+        imported = 8
+        o["stock"] += imported
+        o["imports"] += imported
         post(o, f"Пришло 8 партий · {o['route']}.")
     demand = len(area["homes"]) + int(firms[3]["queue"] >= 6) + (n % 3 == 1)
     used = min(demand, o["stock"])
     o["used"] += used
     o["stock"] -= used
     o["short"] = demand - used
-    if o["short"]:
+    reserve_cost = o["short"] * max(1, o["unit"] // 2)
+    if reserve_cost:
         firms[3]["lost"] += 1
-        post(o, f"Столовая недополучила {o['short']} партий. Очередь растёт.")
+        # Households buy replacement meals, not these nonexistent lots. The
+        # levy is distributed once in the same settlement as income and bills.
+        part, rem = divmod(reserve_cost, len(area["homes"]))
+        for i, home in enumerate(area["homes"]):
+            home["meal_reserve"] = part + (i < rem)
+        post(o, f"Столовая недополучила {o['short']} партий. Семьи переходят на замещающие закупки.")
     # Every active office pays overhead, including the losing bidder.
     bids = []
     for i, g in enumerate(groups):
@@ -208,6 +253,8 @@ def settle(s, day):
                 g["name"] + " · банкротство подрядчика. Новый найм закрыт на 10 суток.",
             )
             continue
+        if o["contract"]:
+            continue  # One slot: do not award or pay for the same truck twice.
         score = 2 * (i == n % 2) + min(4, g["losses"]) + int(g["term"] % 2 == 1)
         score += 6 * (o["support"] == g["id"]) + min(2, firms[g["site"]]["jobs"])
         score += int((i == 0 and o["stock"] < 4) or (i == 1 and o["stock"] >= 4))
@@ -217,7 +264,9 @@ def settle(s, day):
             score += 8
         bids.append((score, i))
     o["hiring"] = None
-    if bids:
+    if o["contract"]:
+        post(o, f"{carrier['name']} · перенос приёмки на следующую сверку: участок не успел отгрузить.")
+    elif bids:
         _, idx = max(bids)
         g = groups[idx]
         firm = firms[g["site"]]
@@ -243,6 +292,7 @@ def settle(s, day):
         g["losses"] = 0
         # Public kitchen order, costs paid up front. Unsold capacity has no value.
         o["contract"] = {
+            "placed": n,
             "owner": idx,
             "backed": bool(o["support"]),
             "qty": quantity,
@@ -279,7 +329,91 @@ def settle(s, day):
     o["summary"] = (
         f"Склад · поступило от участков {delivered}, выдано {used} из {demand}. Остаток {o['stock']}."
     )
-    o.update(boost=0, support="", revision=o["revision"] + 1)
+    # Pending recommendations/equipment are inputs to the next open tender,
+    # not discarded when no trucks are available at this settlement.
+    o["revision"] += 1
+    if not o["contract"] or bids:
+        o.update(boost=0, support="")
+    return {
+        "period": n, "day": day, "stock_before": old_stock, "stock": o["stock"],
+        "tariff_before": old_tariff, "tariff": tariff(o),
+        "used": used, "short": o["short"], "reserve_cost": reserve_cost,
+        "delivered": delivered, "imported": imported, "meal_recipients": meal_recipients,
+        "carrier": inbound["owner"] if carrier else None, "delayed": bool(delayed),
+        "extra_shift": bool(extra_shift),
+    }
+
+
+def record_projection(state, zone, snapshot, bonus):
+    if not snapshot:
+        return
+    o = state.orbit
+    snapshot["kitchen_queue"] = state.citylife["districts"][zone["key"]]["firms"][3]["queue"]
+    snapshot["kitchen_bonus"] = bonus(state, zone, 3)
+    contract = o["contract"]
+    snapshot["next_qty"] = contract["qty"] if contract else 0
+    snapshot["next_carrier"] = contract["owner"] if contract else None
+    o["receipts"] = (o.get("receipts", []) + [snapshot])[-RECEIPTS:]
+
+
+def lots(n, accusative=False):
+    forms = ("партию" if accusative else "партия", "партии", "партий")
+    last = n % 10
+    index = 2 if 11 <= n % 100 <= 14 else 0 if last == 1 else 1 if 2 <= last <= 4 else 2
+    return f"{n} {forms[index]}"
+
+
+def report(o, r):
+    parts = []
+    tag = "inventory"
+    if r["delayed"]:
+        tag = "delay"
+        parts.append(f"{o['groups'][r['carrier']]['name']} не успела отгрузить партию. Приёмку перенесли на пять суток.")
+    elif r["delivered"]:
+        tag = "delivery"
+        parts.append(f"{o['groups'][r['carrier']]['name']} · принято {lots(r['delivered'], True)}.")
+    if r.get("extra_shift"):
+        parts.append("Совет мастерских утвердил дополнительную смену.")
+    if r["imported"]:
+        parts.append(f"По маршруту «{o['route']}» пришло {lots(r['imported'])}.")
+    parts.append(f"Склад: {r['stock_before']} → {r['stock']}. Столовой выдали {lots(r['used'], True)}.")
+    if r["short"]:
+        parts.append(f"Не хватило партий: {r['short']}. Замена обошлась домохозяйствам в {r['reserve_cost']} ₡ суммарно.")
+    if r["meal_recipients"]:
+        parts.append(f"Продовольственный зачёт получили семьи: {r['meal_recipients']}.")
+    if r["tariff"] != r["tariff_before"]:
+        parts.append(f"К базовой цене: {r['tariff_before'] - 100:+}% → {r['tariff'] - 100:+}%.")
+    if r["next_qty"] and not r["delayed"]:
+        parts.append(f"Следующая партия · {o['groups'][r['next_carrier']]['name']}, груз {r['next_qty']}.")
+    return {**r, "id": f"food:tokyo:{r['period']}", "kind": tag, "source": SOURCE, "text": " ".join(parts)}
+
+
+def feed(s):
+    if not local(s):
+        return []
+    return [report(s.orbit, r) for r in s.orbit.get("receipts", ())]
+
+
+def prompt(s):
+    if not local(s):
+        return []
+    o = s.orbit
+    reports = feed(s)
+    facts = [SOURCE + " · подтверждено", f"Сейчас на складе: {lots(o['stock'])}."]
+    if reports:
+        facts.append("На момент последней сверки: " + reports[-1]["text"])
+    contract = o["contract"]
+    if contract:
+        status = "перенесена, ещё не принята" if contract.get("delayed") else "в пути, ещё не принята"
+        facts.append(f"Партия {contract['qty']} · {status}.")
+    else:
+        facts.append("Поставки в пути нет.")
+    facts.append("Единица поставки — партия. Это не люди в очереди и не число семей. "
+                 "Цена кассы и складской итог — разные факты. "
+                 "Не выдавай план за прибытие, не меняй цену, груз, помощь семьям или доступ. "
+                 "Если нужны числа, цитируй сводку с исходными единицами, а не пересказывай. "
+                 "Не превращай сводку в обязательную миссию.")
+    return facts
 
 
 def deadline(s, day):

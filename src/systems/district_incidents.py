@@ -24,7 +24,7 @@ def requested(text):
     return text.startswith(PREFIX) or clean(text) in RECOGNIZE
 
 
-def candidate(area, zone, block, deadline):
+def candidate(area, zone, block, deadline, supply_site=None):
     """Select a recipe and real employer; stable under reads, saves and profile."""
     ready = []
     for recipe in zone.get("incident_rules", ()):
@@ -36,18 +36,19 @@ def candidate(area, zone, block, deadline):
             score = blake2b(
                 f"{area['seed']}:{block}:{recipe['id']}:{i}".encode(), digest_size=4
             ).hexdigest()
-            ready.append((firm["queue"], score, i, recipe))
+            ready.append((i == supply_site, firm["queue"], score, i, recipe))
     if not ready:
         return None
-    _, _, i, recipe = max(ready, key=lambda x: (x[0], x[1]))
+    prep, _, _, i, recipe = max(ready, key=lambda x: x[:3])
     return dict(id=f"{zone['key']}:{block}:{i}:{recipe['id']}", site=i,
-                recipe=recipe["id"], min_queue=recipe["min_queue"], deadline=deadline)
+                recipe=recipe["id"], min_queue=recipe["min_queue"], deadline=deadline,
+                supply=prep)
 
 
-def seed(area, zone, block, deadline):
+def seed(area, zone, block, deadline, supply_site=None):
     # No history or duplicated backlog; even an unseen notice is tied to this
     # period and the selected firm's authoritative state.
-    area["pressure_incident"] = candidate(area, zone, block, deadline)
+    area["pressure_incident"] = candidate(area, zone, block, deadline, supply_site)
 
 
 def view(state, zone, area, here, present, now, bonus):
@@ -72,6 +73,9 @@ def view(state, zone, area, here, present, now, bonus):
         "submitted": bool(committed.get("choice")),
     }
 
+    if committed.get("supply"):
+        notice["public"] += " Участок готовит продуктовую поставку; при такой очереди срок под угрозой."
+
     def option(kind, text, mins):
         if mins < notice["remaining"]:
             out["actions"].append(dict(kind=kind, title=text, minutes=mins,
@@ -91,6 +95,7 @@ def view(state, zone, area, here, present, now, bonus):
         out["witness"] = (
             f"{supervisor['name']} · слова дежурного: «Заявки накопились; "
             "что именно смена успеет закрыть, станет ясно после расчёта»."
+            + (" Это та смена, которая готовит отправку партии." if committed.get("supply") else "")
         )
     # Background/training/profession contribute to these same established skill
     # checks, but neither a title nor a skill creates a work-site invitation.
@@ -142,6 +147,8 @@ def apply(state, zone, area, option, diary, day):
         )
         record["choice"] = "support"
         text = f"{name}: обращение учтено. Дополнительная смена получает голоса, но её назначат только по итогам голосования."
+        if record.get("supply"):
+            text += " Если выделят смену, она также поможет приготовить груз."
     else:
         raise ValueError("Unknown allowed action")
     diary(state, day, text)

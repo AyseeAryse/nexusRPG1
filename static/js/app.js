@@ -819,20 +819,27 @@ async function showSaves() {
             item.className = 'save-item';
             const loc = s.location || {};
             const gt = s.game_time || {};
-            item.innerHTML = `
-                <div class="save-info">
-                    <div class="save-name">${s.character_name || '?'} — ${s.character_class || '?'}</div>
-                    <div class="save-meta">
-                        Ур.${s.level || 1} • ${[loc.planet, loc.country, loc.city].filter(Boolean).join(' › ') || '?'}
-                        • ${gt.year || '?'}.${String(gt.month||0).padStart(2,'0')}.${String(gt.day||0).padStart(2,'0')}
-                        • ${formatDate(s.save_time)}
-                    </div>
-                </div>
-                <div class="save-actions">
-                    <button class="btn btn-sm btn-primary" onclick="loadGame('${s.slot_name}')">ЗАГРУЗИТЬ</button>
-                    <button class="btn btn-sm btn-danger" onclick="deleteSave('${s.slot_name}')">✕</button>
-                </div>
-            `;
+            function field(parent, tag, cls, text) {
+                const el = document.createElement(tag);
+                el.className = cls;
+                el.textContent = text;
+                parent.appendChild(el);
+                return el;
+            }
+            const info = field(item, 'div', 'save-info', '');
+            const hero = `${s.character_name || '?'} — ${s.character_class || '?'}`;
+            const named = s.slot_name && !/^save_.+_\d+$/.test(s.slot_name);
+            field(info, 'div', 'save-name', named ? s.slot_name : hero);
+            if (named) field(info, 'div', 'save-meta', hero);
+            const date = `${gt.year || '?'}.${String(gt.month||0).padStart(2,'0')}.${String(gt.day||0).padStart(2,'0')}`;
+            const where = [loc.planet, loc.country, loc.city].filter(Boolean).join(' › ') || '?';
+            field(info, 'div', 'save-meta', `Ур.${s.level || 1} • ${where} • ${date} • ${formatDate(s.save_time)}`);
+            const buttons = field(item, 'div', 'save-actions', '');
+            const load = field(buttons, 'button', 'btn btn-sm btn-primary', 'ЗАГРУЗИТЬ');
+            load.onclick = () => loadGame(s.slot_name);
+            if (named) load.setAttribute('aria-label', 'Загрузить · ' + s.slot_name);
+            const remove = field(buttons, 'button', 'btn btn-sm btn-danger', '✕');
+            remove.onclick = () => deleteSave(s.slot_name);
             list.appendChild(item);
         });
     } catch { list.innerHTML = '<div class="empty-state">Ошибка</div>'; }
@@ -1774,7 +1781,7 @@ async function renderWorldPanel(container) {
         // News
         const news = data.news_history || [];
         if (news.length) {
-            html += '<div class="panel-section-title">📡 ПОСЛЕДНИЕ НОВОСТИ</div>';
+            html += '<div class="panel-section-title">📡 РАДИОФОН</div>';
             news.reverse().forEach(n => { html += `<div class="world-news-item">${n}</div>`; });
         }
 
@@ -1789,14 +1796,20 @@ async function renderWorldPanel(container) {
             html += `<div class="world-news-item">${ctx.atmosphere}</div>`;
         }
 
-        if (!html && !data.district_news?.length) html = '<div class="empty-state">Пока нет событий</div>';
+        const verified = [
+            ['Районная доска', data.district_news],
+            ['Хозяйственная сводка Нью-Токио', data.supply_news],
+            ['Региональный бюллетень', data.regional_news],
+        ];
+        if (!html && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
-        if (data.district_news?.length) {
+        for (const [heading, rows] of verified) {
+            if (!rows?.length) continue;
             const local = document.createElement('section');
             const title = document.createElement('h4');
-            title.textContent = 'Районная доска · подтверждено';
+            title.textContent = heading + ' · подтверждено';
             local.append(title);
-            for (const entry of [...data.district_news].reverse()) {
+            for (const entry of [...rows].reverse()) {
                 const item = document.createElement('p');
                 item.textContent = entry.text;
                 local.append(item);
