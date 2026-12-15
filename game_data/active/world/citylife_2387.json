@@ -112,6 +112,7 @@
     "zone": "corp",
     "room": "corp-0-0",
     "company_reserve": 700,
+    "reserve_basis": "Начальный остаток целевой сметы на доплату за грузовое окно. 700 ₡ — калибровка плейтеста, а не капитал владельца.",
     "mandate_cap": 460,
     "company_cost": 460,
     "personal_cost": 280,

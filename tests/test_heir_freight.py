@@ -1,6 +1,8 @@
 """Proof that choice changes the existing Moon stock, not just the opening text."""
 
-from src.systems import critical_shipment, heir_freight, lunar_filters
+import json
+
+from src.systems import critical_shipment, economic_ledger, heir_freight, lunar_filters
 from tests.test_corridor import game  # noqa: F401
 
 
@@ -43,6 +45,16 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
             assert state(game)["heir_freight"]["scope"] == "действует"
         old = act(game, mode if mode != "regular" else "wait")
         v = state(game)["heir_freight"]
+        journal = api.engine.state.citylife[economic_ledger.KEY]
+        receipt = v["receipt"]
+        assert economic_ledger.balance(journal, heir_freight.CARRIER) == sum(debits)
+        assert economic_ledger.reconcile(journal)
+        if receipt:
+            assert (receipt["amount"], receipt["payee_before"], receipt["payee_after"]) == (sum(debits), 0, sum(debits))
+            assert receipt["payee"] == heir_freight.CARRIER
+            assert receipt["id"] == v["order"]["receipt_id"]
+        else:
+            assert mode == "regular" and not journal["entries"]
         assert v["order"]["source"] == mode
         assert (v["units"], v["arrival_days"]) == (qty, day)
         assert (personal-v["personal_cash"], company-v["company_cash"]) == debits
@@ -51,6 +63,7 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
         api.engine = type(api.engine)(**paths)
         assert client.post("/api/load", json={"slot_name": "booked"}).get_json()["success"]
         assert state(game)["heir_freight"] == v
+        assert api.engine.state.citylife[economic_ledger.KEY] == journal
         start_day = api.engine.state.citylife[lunar_filters.KEY]["opened_day"]
         api.engine._advance_time(10 * 1440)
         assert not client.get("/api/world").get_json()["filter_news"]
@@ -90,3 +103,27 @@ def test_no_company_budget_without_mandate_or_after_expiry(game):
     assert state(game)["heir_freight"]["company_cash"] == v["company_cash"]
     assert state(game)["character"]["credits"] == v["personal_cash"]
     assert api.engine.state.critical_shipment["route"] == "decline"
+
+def test_legacy_paid_wallet_is_imported_without_second_debit(game):
+    api, client, _, paths = game
+    assert start(game).status_code == 200
+    act(game, "personal")
+    cash = state(game)["heir_freight"]["personal_cash"]
+    assert client.post("/api/save", json={"slot_name": "legacy"}).get_json()["success"]
+    filename = api.engine._save_path("legacy")
+    with open(filename, encoding="utf-8") as infile:
+        saved = json.load(infile)
+    city = saved["state"]["citylife"]
+    del city[economic_ledger.KEY]
+    case = city[heir_freight.KEY]
+    case.update(version=1, cash=700)
+    del case["order"]["receipt_id"]
+    with open(filename, "w", encoding="utf-8") as outfile:
+        json.dump(saved, outfile)
+    api.engine = type(api.engine)(**paths)
+    assert client.post("/api/load", json={"slot_name": "legacy"}).get_json()["success"]
+    v = state(game)["heir_freight"]
+    assert v["personal_cash"] == cash and v["company_cash"] == 700
+    assert v["receipt"]["imported"] and v["receipt"]["payer_before"] is None
+    assert v["receipt"]["payee_after"] == 280
+    assert economic_ledger.reconcile(api.engine.state.citylife[economic_ledger.KEY])

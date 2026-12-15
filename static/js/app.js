@@ -1301,9 +1301,11 @@ function renderHeir(freight) {
     setText('heir-status', freight.order ? balances : balances + ` Бронь закрывается через ${freight.minutes_left} мин.`);
     const paidBy = {personal: 'из личных средств', company: 'из бюджета компании', regular: 'штатная приёмка без доплаты'};
     const ship = freight.stage === 'arrived' ? 'Груз принят' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const receipt = freight.receipt;
+    const paymentNote = receipt ? ` Проводка: ${receipt.amount} ₡ → TerraLogistics. Игровая минута: ${receipt.minute}.` : '';
     setText('heir-notice', freight.order
-        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.`
-        : freight.notice || '');
+        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
+        : [freight.notice, freight.reserve_basis].filter(Boolean).join(' '));
     freight.actions.forEach(choice => {
         const button = document.createElement('button');
         button.type = 'button';

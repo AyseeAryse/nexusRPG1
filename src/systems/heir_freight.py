@@ -1,12 +1,18 @@
 """A corporate opening that books the existing Earth–Moon filter shipment."""
 
-from . import citylife, critical_shipment
+from . import citylife, critical_shipment, economic_ledger as ledger
 
 KEY = "heir_freight"
 EPISODE = KEY
 PREFIX = "Совет · "
 ORIGIN = "ORIGIN_EARTH_CORP_HEIR"
 DAY = critical_shipment.MINUTES_PER_DAY
+RESERVE = "sponsor:polar_filter_freight_reserve"
+CARRIER = "SC9:polar_filter_freight_receipts"
+WALLET = "hero:wallet"
+PAYMENT = "polar_filter_freight:booking"
+REFERENCE = "polar_filter_freight"
+PURPOSE = "Бронь грузового окна Земля — Южнополярная колония"
 
 
 def eligible(character):
@@ -29,14 +35,41 @@ def install(e, now):
     e._set_local_start(geo, room)
     c = e.state
     c.citylife[KEY] = {
-        "version": 1, "owner": c.id, "minute": now, "expires": now + DAY,
+        "version": 2, "owner": c.id, "minute": now, "expires": now + DAY,
         "geo": list(geo), "room": room, "mandate": None, "revision": 0,
-        "cash": spec["company_reserve"], "cap": spec["mandate_cap"],
+        "cap": spec["mandate_cap"],
         "company_cost": spec["company_cost"], "personal_cost": spec["personal_cost"],
         "order": None, "notice": spec["notice"],
     }
+    open_books(c, spec["company_reserve"], spec["reserve_basis"])
     c.critical_shipment = {"stage": "briefing", "route": None, "opened_minute": now, "broker": KEY}
     return spec["intro"]
+
+
+def open_books(state, opening, basis):
+    journal = ledger.book(state)
+    ledger.open_account(journal, RESERVE, opening, basis)
+    ledger.open_account(journal, CARRIER, 0, "Новые поступления TerraLogistics по этой броне; не касса всей компании.")
+    return journal
+
+
+def restore_books(state):
+    """Import old NXR-03 openings, without recharging a saved wallet."""
+    case = state.citylife.get(KEY)
+    if not case or case["version"] >= 2:
+        return
+    order = case["order"] or {}
+    amount = order.get("amount", 0)
+    company = order.get("source") == "company"
+    journal = open_books(state, case["cash"] + (amount if company else 0),
+                         "Входящий остаток целевого резерва из старого сохранения NXR-03.")
+    if amount and order.get("source") in {"company", "personal"}:
+        payment = ledger.transfer(journal, PAYMENT, RESERVE if company else WALLET, CARRIER,
+                                  amount, order["booked_minute"], PURPOSE, REFERENCE,
+                                  imported_wallet_payment=not company)
+        order.update(receipt_id=payment["id"])
+    case["version"] = 2
+    del case["cash"]
 
 
 def active_order(state):
@@ -57,6 +90,10 @@ def view(e, now):
     mandate = c["mandate"]
     delegated = bool(mandate and mandate["scope"] == KEY and not mandate.get("used") and now < mandate["expires"])
     quote = c["company_cost"]
+    journal = s.citylife[ledger.KEY]
+    cash = ledger.balance(journal, RESERVE)
+    receipt = journal["entries"].get(PAYMENT)
+    opening = journal["accounts"][RESERVE]["basis"]
 
     def offer(op, label, minutes):
         if now + minutes <= c["expires"]:
@@ -66,16 +103,17 @@ def view(e, now):
     if pending and local and not e.combat_engine.in_combat and s.phase == "playing":
         if s.character.get("credits", 0) >= c["personal_cost"]:
             offer("personal", f"Оплатить первое окно из личных средств ({c['personal_cost']} ₡)", 10)
-        if not mandate and now + 30 <= c["expires"] and c["cash"] >= quote and quote <= c["cap"]:
+        if not mandate and now + 30 <= c["expires"] and cash >= quote and quote <= c["cap"]:
             offer("mandate", "Получить разовый мандат на перевозку", 20)
-        if delegated and c["cash"] >= quote and quote <= mandate["cap"]:
+        if delegated and cash >= quote and quote <= mandate["cap"]:
             offer("company", f"Оплатить перевозку из бюджета компании ({quote} ₡)", 10)
     if pending and not e.combat_engine.in_combat and s.phase == "playing":
         offer("wait", "Не вмешиваться до закрытия брони", c["expires"] - now)
     route = content["routes"].get(p["route"]) if content else None
     return {
         "title": "Чужая подпись", "actions": actions, "minutes_left": max(0, c["expires"] - now),
-        "personal_cash": s.character.get("credits", 0), "company_cash": c["cash"],
+        "personal_cash": s.character.get("credits", 0), "company_cash": cash,
+        "reserve_basis": opening, "receipt": dict(receipt) if receipt else None,
         "scope": "использован" if mandate and mandate.get("used") else "действует" if delegated and pending else "нет",
         "order": c["order"], "stage": p["stage"], "notice": c["notice"] if local and pending else None,
         "units": route["delivered"] if route else None,
@@ -99,16 +137,20 @@ def act(e, now, action):
         return "Правление выдало право ровно на одну оплату этого рейса. Допуск модулей остаётся у инспектора.", duration
     if op == "personal":
         amount = c["personal_cost"]
-        s.character["credits"] -= amount
         route, source = "report", "personal"
         text = "Ты оплатил первое окно из своего кошелька. Инспектор выпускает три годных модуля; четвёртый остаётся в карантине."
     else:
         amount = c["company_cost"]
-        c["cash"] -= amount
-        c["mandate"]["used"] = True
         route, source = "rework", "company"
         text = "Мандат использован. Компания оплачивает следующее окно, чтобы инспектор успел принять исправную замену. Личный кошелёк не списан."
-    c["order"] = {"source": source, "amount": amount, "booked_minute": now + duration}
+    payment = ledger.transfer(s.citylife[ledger.KEY], PAYMENT,
+                              WALLET if op == "personal" else RESERVE, CARRIER,
+                              amount, now + duration, PURPOSE, REFERENCE,
+                              wallet=s.character if op == "personal" else None)
+    if op == "company":
+        c["mandate"]["used"] = True
+    c["order"] = {"source": source, "amount": amount, "booked_minute": now + duration,
+                  "receipt_id": payment["id"]}
     p.update(route=route, participation="sponsored", stage="scheduled")
     return text, duration
 
