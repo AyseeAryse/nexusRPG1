@@ -85,7 +85,7 @@ function beginNewGame(episode = null) {
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
     const roles = { home:'Житель', city:'Служащий', tech:'Техник' };
     const role = /^(?:corridor|mvp)\/(home|city|tech)$/.exec(episode || '')?.[1];
-    setText('creation-intro', role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-intro', episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
     setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
 }
@@ -133,7 +133,7 @@ async function bootSequence() {
             progress = 100;
         } else {
             addBootLine(status, `[AI]  ⚠ AI не подключен: ${data.ai.hint || data.ai.status}`, 'warn');
-            addBootLine(status, '[AI]  Плейтест, «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
+            addBootLine(status, '[AI]  Плейтест, «Учебный старт», «Жизнь района» и «Критическая партия» доступны без модели. Для свободной игры откройте настройки.', 'warn');
             progress = 90;
         }
         bar.style.width = progress + '%';
@@ -170,7 +170,7 @@ async function checkAIStatus() {
             el.textContent = `AI: ✓ ${data.ai.backend} (${data.ai.current_model || data.ai.models?.[0] || '?'})`;
             el.className = 'ai-status connected';
         } else {
-            el.textContent = 'Без модели доступны плейтест, «Жизнь района» и «Критическая партия».';
+            el.textContent = 'Без модели доступны плейтест, «Учебный старт», «Жизнь района» и «Критическая партия».';
             el.className = 'ai-status offline';
         }
     } catch {
@@ -921,7 +921,7 @@ async function deleteSave(slotName) {
 // GAMEPLAY — FIXED: error handling, AI errors shown nicely
 // ============================================================
 
-async function sendAction(text = null) {
+async function sendAction(text = null, display = null) {
     if (isSending) return;
     const input = document.getElementById('player-input');
     const action = (text ?? input.value).trim();
@@ -931,7 +931,7 @@ async function sendAction(text = null) {
     isSending = true;
     input.value = '';
     document.getElementById('btn-send').disabled = true;
-    addNarrativeMessage(action.replace(/^(Орбита|Поставка|Ночлег) · /, '').replace(/ · №\d+$/, ''), 'player');
+    addNarrativeMessage(display ?? action.replace(/^(Орбита|Поставка|Ночлег) · /, '').replace(/ · №\d+$/, ''), 'player');
     const typingId = showTypingIndicator();
     const episode = gameState?.critical_shipment;
     const episodeStage = episode?.actions.length && (!episode.background || episode.actions.includes(action)) ? episode.stage : undefined;
@@ -1201,6 +1201,12 @@ function updateGameUI(state) {
     const location = [loc.planet, loc.country, loc.city, loc.district, loc.place].filter(Boolean);
     setText('game-location', location.join(' › ') || '?');
     setText('game-time', state.time || '—');
+    const localShiftBoard = document.getElementById('local-shift-board');
+    if (localShiftBoard) {
+        localShiftBoard.textContent = state.regional_notice?.text || '';
+        localShiftBoard.classList.toggle('hidden', !state.regional_notice?.text);
+    }
+
 
     const hpPct = c.hp_max ? (c.hp / c.hp_max * 100) : 100;
     const sanPct = c.sanity_max ? (c.sanity / c.sanity_max * 100) : 100;
@@ -1218,6 +1224,7 @@ function updateGameUI(state) {
     setText('xp-text', `${c.xp || 0}/${c.xp_next || 1000}`);
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
+    renderAcademic(state.academic_case);
     renderDistrict(state.corridor);
     renderOpening(state.citylife?.opening);
     renderCity(state.citylife);
@@ -1241,6 +1248,37 @@ function renderOpening(offer) {
         button.onclick = () => sendAction(option.label);
         actions.appendChild(button);
     }
+}
+
+function renderAcademic(caseView) {
+    const panel = document.getElementById('academic-panel');
+    const choices = document.getElementById('academic-choices');
+    panel.classList.toggle('hidden', !caseView);
+    choices.replaceChildren();
+    if (!caseView) return;
+    setText('academic-title', caseView.title);
+    let status = caseView.hearing_closed ? 'Слушание завершено.' : 'Слушание ещё не прошло.';
+    if (caseView.role === 'trainee') {
+        if (caseView.decision) {
+            status = caseView.access === 'approved'
+                ? 'Твоё авторство признано. Практика в обсерватории открыта.'
+                : 'Улика не подана. Комиссия оставила прежнюю подпись; практика закрыта.';
+            if (caseView.practical) status = 'Авторство признано · первая практика пройдена.';
+            status += ` Решение подписал: ${caseView.decision.signed_by}.`;
+        } else {
+            status = `До слушания: ${caseView.minutes_left} мин. · ${caseView.submitted ? 'Улика в деле' : 'Улика не подана'}`;
+        }
+    }
+    setText('academic-status', status);
+    setText('academic-document', caseView.evidence || '');
+    caseView.actions.forEach(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm';
+        button.textContent = `${choice.label} · ${choice.minutes} мин`;
+        button.addEventListener('click', () => sendAction(choice.action, choice.label));
+        choices.appendChild(button);
+    });
 }
 
 function renderShipmentPanel(episode) {

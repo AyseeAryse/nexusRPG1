@@ -43,6 +43,7 @@
                 <button class="btn btn-primary btn-lg btn-block" id="start-ghetto" onclick="showScreen('ghetto-start')">Новая история · Ребёнок из гетто</button>
                 <button class="btn btn-lg btn-block" id="start-mvp" onclick="showScreen('mvp-start')">Начать плейтест · Фильтры не пришли</button>
                 <button class="btn btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
+                <button class="btn btn-lg btn-block" onclick="beginNewGame('academic_authorship')">Учебный старт · Кому принадлежит работа?</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
                     <summary>Нью-Токио · Жизнь района</summary>
@@ -379,6 +380,7 @@
                 <div class="horizon" aria-hidden="true"></div>
                 <div class="eyebrow" id="scene-context"></div>
                 <h2 id="scene-title"></h2>
+                <p id="local-shift-board" class="eyebrow hidden" aria-live="polite"></p>
             </header>
         <!-- News ticker -->
         <div id="news-ticker" class="news-ticker hidden">
@@ -401,6 +403,15 @@
                 <div id="side-panel-content" class="side-panel-content"></div>
             </div>
         </div>
+
+        <section id="academic-panel" class="shipment-panel hidden" aria-label="Учебное слушание">
+            <div class="shipment-summary" aria-live="polite">
+                <strong id="academic-title"></strong>
+                <span id="academic-status"></span>
+                <span id="academic-document"></span>
+            </div>
+            <div id="academic-choices" class="shipment-choices"></div>
+        </section>
 
         <section id="shipment-panel" class="shipment-panel hidden" aria-label="Критическая партия">
             <div class="shipment-summary" aria-live="polite">
