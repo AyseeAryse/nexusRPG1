@@ -1194,6 +1194,12 @@ function updateGameUI(state) {
     const location = [loc.planet, loc.country, loc.city, loc.district, loc.place].filter(Boolean);
     setText('game-location', location.join(' › ') || '?');
     setText('game-time', state.time || '—');
+    const localShiftBoard = document.getElementById('local-shift-board');
+    if (localShiftBoard) {
+        localShiftBoard.textContent = state.regional_notice?.text || '';
+        localShiftBoard.classList.toggle('hidden', !state.regional_notice?.text);
+    }
+
 
     const hpPct = c.hp_max ? (c.hp / c.hp_max * 100) : 100;
     const sanPct = c.sanity_max ? (c.sanity / c.sanity_max * 100) : 100;

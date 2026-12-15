@@ -25,6 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
+from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
@@ -152,6 +153,7 @@ class GameState:
         self.citylife = {}
         self.orbit = {}
         self.ghetto: Optional[Dict] = None
+        self.regional_calendar: Optional[Dict] = None
 
     def to_dict(self) -> Dict:
         return {
@@ -177,6 +179,7 @@ class GameState:
             "citylife": self.citylife,
             "orbit": self.orbit,
             "ghetto": self.ghetto,
+            "regional_calendar": self.regional_calendar,
             # Subsystem state — persisted since v5.0
             "_subsystems": {},  # placeholder, filled by GameEngine.save_game()
         }
@@ -187,7 +190,7 @@ class GameState:
         for k in ['id','created_at','character','current_location','game_time',
                    'active_quests','completed_quests','inventory','relationships',
                    'faction_reputation','in_combat','combat_state',
-                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife','orbit','ghetto']:
+                   'conversation_history','session_events','phase','critical_shipment','corridor','citylife','orbit','ghetto','regional_calendar']:
             if k in data:
                 setattr(s, k, data[k])
         # Older saves had planet/city/district only. Keep their city, district
@@ -989,6 +992,9 @@ class GameEngine:
                     parts.append(f"{label}: {summary}")
         parts.append("Личные сведения доступны NPC только при знакомстве или другом источнике. "
                      "Игрок сам выбирает, касаться ли личной истории.")
+        board = calendar_sim.public_notice(self.state.regional_calendar, loc)
+        if board:
+            parts.append("Видимая местная сводка · " + board["text"])
         shipment = self._critical_shipment_view()
         if shipment and shipment.get("background"):
             parts.append(f"Местная сводка о поставке: {shipment['status']}. Герой может заняться другим делом.")
@@ -1469,6 +1475,8 @@ class GameEngine:
         return {"narrative": narrative, "state_changes": {"_custom_time": 10}}
 
     def _advance_time(self, minutes: int = 10):
+        if self.state.regional_calendar is None:
+            self.state.regional_calendar = calendar_sim.new(self.state.id, self._campaign_minute())
         t = self.state.game_time
         total = t["hour"] * 60 + t["minute"] + minutes
         t["hour"] = (total // 60) % 24
@@ -1480,6 +1488,7 @@ class GameEngine:
 
         if self.state.ghetto:
             ghetto.advance(self.state, self._campaign_minute())
+        calendar_sim.advance(self.state.regional_calendar, self._campaign_minute())
         self._settle_background_shipment()
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire)
@@ -1546,6 +1555,7 @@ class GameEngine:
             "mvp": mvp.view(self),
             "ghetto": ghetto.view(self),
             "ghetto_history": self.state.ghetto["journal"][:] if self.state.ghetto else [],
+            "regional_notice": calendar_sim.public_notice(self.state.regional_calendar, self.state.current_location),
             "work_order": engineer_job.view(self.state, self.streets, self._campaign_minute()),
             "dispatch": self.state.citylife.get("dispatch", ""),
         }
