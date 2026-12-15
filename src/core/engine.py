@@ -2070,6 +2070,7 @@ class GameEngine:
         restored_state = GameState.from_dict(save_data["state"])
         self._reset_campaign()
         self.state = restored_state
+        heir_freight.restore_books(self.state)
         self._profile_labels()
         if self.state.corridor:
             self._install_neighborhood(self.kb.get_file(corridor.FILE))
