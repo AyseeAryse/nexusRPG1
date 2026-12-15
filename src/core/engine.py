@@ -152,6 +152,7 @@ class GameState:
         self.critical_shipment: Optional[Dict] = None
         self.corridor: Optional[Dict] = None
         self.citylife = {}
+        self.economic_ledger = {}
         self.orbit = {}
         self.ghetto: Optional[Dict] = None
         self.regional_calendar: Optional[Dict] = None
@@ -178,6 +179,7 @@ class GameState:
             "critical_shipment": self.critical_shipment,
             "corridor": self.corridor,
             "citylife": self.citylife,
+            "economic_ledger": self.economic_ledger,
             "orbit": self.orbit,
             "ghetto": self.ghetto,
             "regional_calendar": self.regional_calendar,
@@ -194,6 +196,11 @@ class GameState:
                    'conversation_history','session_events','phase','critical_shipment','corridor','citylife','orbit','ghetto','regional_calendar']:
             if k in data:
                 setattr(s, k, data[k])
+        # Move the private journal off the bounded district snapshot. Old slots
+        # preserve their exact opening positions and full event history.
+        s.citylife = dict(s.citylife)
+        old_book = s.citylife.pop("economic_ledger", {})
+        s.economic_ledger = data.get("economic_ledger", old_book)
         # Older saves had planet/city/district only. Keep their city, district
         # and place intact while adding a geographic country where known.
         s.current_location = normalize_location(s.current_location)
@@ -1321,10 +1328,9 @@ class GameEngine:
             item = ShopMechanics.find_shop_item(shop_items, target)
             if item:
                 buy_result = ShopMechanics.buy_item(
-                    self.state.character, self.state.inventory, item
+                    self.state.character, self.state.inventory, item,
+                    debit=lambda: supply.sale(self.state, item, self._campaign_minute()),
                 )
-                if buy_result.get("success"):
-                    supply.sale(self.state, item)
                 result.update(buy_result)
             else:
                 result["error"] = f"Товар «{target}» не найден в магазине"

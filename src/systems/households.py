@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import lifetimes, supply, lunar_filters, district_incidents
+from . import district_incidents, lifetimes, lunar_filters, ration_finance, supply
 
 DAY = 1440
 BLOCK = 5
@@ -122,7 +122,7 @@ def council(area, block):
     return max(range(3), key=lambda i: votes[i]), rng
 
 
-def settle(area, zone, block, decision=None):
+def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
     firms, homes = area["firms"], area["homes"]
     winner, rng = decision if decision is not None else council(area, block)
     area["measure"] = winner
@@ -139,6 +139,8 @@ def settle(area, zone, block, decision=None):
             jobs=0,
             lost=0,
         )
+    tracked_food = finance_state and zone["key"] == "ind" and ration_finance.active(finance_state)
+    meal_paid = meal_arrears = 0
     for n, h in enumerate(homes):
         a = n // 4
         employers = (firms[a], firms[a + 2])
@@ -153,10 +155,11 @@ def settle(area, zone, block, decision=None):
             )
             + 100 * extra
         )
+        replacement_due = h.pop("meal_reserve", 0)
         expenses = (
             690
             + h["rent"]
-            + h.pop("meal_reserve", 0)
+            + replacement_due
             - h.pop("meal_credit", 0)
             + h.pop("filter_emergency", 0)
             - h.pop("filter_credit", 0)
@@ -172,7 +175,17 @@ def settle(area, zone, block, decision=None):
         if h.get("discount", 0) > 0:
             h["discount"] -= 1
         expenses = max(0, expenses)
-        h["cash"] += income - expenses
+        if tracked_food:
+            base_expenses = max(0, expenses - replacement_due)
+            headroom = h["cash"] + income - base_expenses
+            paid, arrears = ration_finance.replacement(finance_state, h, f"{block}:{n}",
+                                                       stamp * DAY + 480, replacement_due, headroom)
+            h["cash"] = headroom - paid
+            h["meal_arrears"] = arrears
+            meal_paid += paid
+            meal_arrears += arrears
+        else:
+            h["cash"] += income - expenses
         h["earnings"], h["expenses"] = income, expenses
         if extra:
             h["outlook"] = "Взяли подмену на выходных. На общий ужин снова не успели."
@@ -241,6 +254,9 @@ def settle(area, zone, block, decision=None):
         f"{zone['sites'][busy]['name']} · очередь {q}." if q else "Очереди разобраны."
     )
     area["bulletin"] = (area["bulletin"] + [text])[-4:]
+
+    if tracked_food:
+        area["meal_settlement"] = {"paid": meal_paid, "arrears": meal_arrears}
 
 
 def regional_orders(state, catalog, block):
@@ -313,7 +329,7 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
         for zone in catalog.values():
             area = district(state, zone)
             decision = industry_vote if zone["key"] == "ind" else filter_vote if zone["key"] == filter_hub else None
-            settle(area, zone, block, decision)
+            settle(area, zone, block, decision, finance_state=state, stamp=stamp)
             filter_site = lunar_filters.preparation_site(state, zone)
             if filter_site is None:
                 district_incidents.seed(area, zone, block, (stamp + BLOCK) * DAY + 480,

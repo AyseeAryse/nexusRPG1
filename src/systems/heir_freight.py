@@ -90,7 +90,7 @@ def view(e, now):
     mandate = c["mandate"]
     delegated = bool(mandate and mandate["scope"] == KEY and not mandate.get("used") and now < mandate["expires"])
     quote = c["company_cost"]
-    journal = s.citylife[ledger.KEY]
+    journal = s.economic_ledger
     cash = ledger.balance(journal, RESERVE)
     receipt = journal["entries"].get(PAYMENT)
     opening = journal["accounts"][RESERVE]["basis"]
@@ -143,7 +143,7 @@ def act(e, now, action):
         amount = c["company_cost"]
         route, source = "rework", "company"
         text = "Мандат использован. Компания оплачивает следующее окно, чтобы инспектор успел принять исправную замену. Личный кошелёк не списан."
-    payment = ledger.transfer(s.citylife[ledger.KEY], PAYMENT,
+    payment = ledger.transfer(s.economic_ledger, PAYMENT,
                               WALLET if op == "personal" else RESERVE, CARRIER,
                               amount, now + duration, PURPOSE, REFERENCE,
                               wallet=s.character if op == "personal" else None)

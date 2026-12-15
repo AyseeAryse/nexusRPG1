@@ -45,7 +45,7 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
             assert state(game)["heir_freight"]["scope"] == "действует"
         old = act(game, mode if mode != "regular" else "wait")
         v = state(game)["heir_freight"]
-        journal = api.engine.state.citylife[economic_ledger.KEY]
+        journal = api.engine.state.economic_ledger
         receipt = v["receipt"]
         assert economic_ledger.balance(journal, heir_freight.CARRIER) == sum(debits)
         assert economic_ledger.reconcile(journal)
@@ -63,7 +63,7 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
         api.engine = type(api.engine)(**paths)
         assert client.post("/api/load", json={"slot_name": "booked"}).get_json()["success"]
         assert state(game)["heir_freight"] == v
-        assert api.engine.state.citylife[economic_ledger.KEY] == journal
+        assert api.engine.state.economic_ledger == journal
         start_day = api.engine.state.citylife[lunar_filters.KEY]["opened_day"]
         api.engine._advance_time(10 * 1440)
         assert not client.get("/api/world").get_json()["filter_news"]
@@ -114,7 +114,9 @@ def test_legacy_paid_wallet_is_imported_without_second_debit(game):
     with open(filename, encoding="utf-8") as infile:
         saved = json.load(infile)
     city = saved["state"]["citylife"]
-    del city[economic_ledger.KEY]
+    del saved["state"][economic_ledger.KEY]
+    saved["state"]["orbit"].pop("tokyo_ration_finance")
+    city.pop("charter_budget")
     del city["polar_procurement"]  # This fiscal layer did not exist in NXR-03.
     case = city[heir_freight.KEY]
     case.update(version=1, cash=700)
@@ -128,6 +130,6 @@ def test_legacy_paid_wallet_is_imported_without_second_debit(game):
     assert v["receipt"]["imported"] and v["receipt"]["payer_before"] is None
     assert v["receipt"]["payee_after"] == 280
     api.engine._advance_time(10 * 1440)
-    journal = api.engine.state.citylife[economic_ledger.KEY]
-    assert set(journal["entries"]) == {heir_freight.PAYMENT}
+    journal = api.engine.state.economic_ledger
+    assert {k for k in journal["entries"] if not k.startswith("tokyo_ration_finance:")} == {heir_freight.PAYMENT}
     assert economic_ledger.reconcile(journal)

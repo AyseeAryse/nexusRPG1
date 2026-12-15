@@ -1,5 +1,5 @@
 """Public lunar charter cash flow, linked to the real filter shipment and reserve."""
-from . import critical_shipment as ship, economic_ledger as ledger
+from . import charter_budget, critical_shipment as ship, economic_ledger as ledger
 
 FILE = "POLAR_PROCUREMENT_2387.json"
 KEY = "polar_procurement"
@@ -55,6 +55,7 @@ def install(state, cfg, shipment, now):
     ):
         ledger.transfer(j, f"{KEY}:contribution:{key}", TREASURY, target,
                         allocations[key], now, purpose, "WB-088:polar-appropriation")
+    charter_budget.install(state, cfg.get("charter_cycle"), (now - 480) // 1440)
     state.citylife[KEY] = {
         "version": 1, "route": dict(route), "repair_unit_cost": cfg["maintenance_per_module"],
         "opened_minute": now, "repair_orders": {},
@@ -75,7 +76,7 @@ def settle_shipment(state, progress, shipment):
     days = shipment["voyage_days"]
     dispatch = progress["opened_minute"] + ship.dispatch_days(progress, route) * ship.MINUTES_PER_DAY
     quote = tariff(p["route"], route["delivered"], days)
-    j = state.citylife[ledger.KEY]
+    j = state.economic_ledger
     if contract["state"] == "authorised":
         if quote["price"] > contract["ceiling"] or ledger.balance(j, CARRIER) < quote["cost"]:
             raise ValueError("Shipment exceeds funded contract")
@@ -99,15 +100,29 @@ def repair(state, requested, minute, block):
     p = state.citylife.get(KEY)
     if not p:
         return requested
+    day = (minute - 480) // 1440
     event = f"{KEY}:repair:{block}"
     if event in p["repair_orders"]:
         return p["repair_orders"][event]["funded"]
-    j = state.citylife[ledger.KEY]
+    j = state.economic_ledger
     unit = p["repair_unit_cost"]
+    assessments = charter_budget.contributions(state, day, TREASURY, MAINTENANCE)
+    needed = max(0, requested * unit - ledger.balance(j, MAINTENANCE))
+    free = ledger.balance(j, FREIGHT) if p["contract"]["state"] == "paid" else 0
+    c = state.citylife.get(charter_budget.KEY)
+    cap = c["policy"]["emergency"]["cap"] if c else 0
+    if needed and min(free, cap) >= max(1, unit - ledger.balance(j, MAINTENANCE)):
+        charter_budget.issue(state, day=day, contract_paid=p["contract"]["state"] == "paid",
+                             available=free, needed=needed)
+        moved = charter_budget.reallocate(state, day=day, freight=FREIGHT, maintenance=MAINTENANCE,
+                                           requested=needed, free=free)
+    else:
+        moved = 0
     funded = min(requested, ledger.balance(j, MAINTENANCE) // unit)
     if funded:
         ledger.transfer(j, event, MAINTENANCE, WORKSHOP, funded * unit, minute,
                         f"Принято восстановленных модулей: {funded}", "L01:filter_maintenance")
     p["repair_orders"][event] = {"minute": minute, "requested": requested, "funded": funded,
-                                 "cost": funded * unit}
+                                 "cost": funded * unit, "received_assessments": sum(assessments),
+                                 "missed_assessments": assessments.count(False), "reallocated": moved}
     return funded
