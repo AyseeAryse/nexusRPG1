@@ -1219,10 +1219,28 @@ function updateGameUI(state) {
     setText('credits-text', formatNum(c.credits || 0));
     renderShipmentPanel(state.critical_shipment);
     renderDistrict(state.corridor);
+    renderOpening(state.citylife?.opening);
     renderCity(state.citylife);
     if (state.mvp || state.ghetto) document.getElementById('player-input').placeholder = state.ghetto ? 'Введи название хода…' : 'Своё действие…';
     document.getElementById('free-play-actions').classList.toggle('hidden', Boolean(state.mvp || state.ghetto) || Boolean(state.critical_shipment?.actions.length && !state.critical_shipment.background));
     renderDesk(state);
+}
+
+function renderOpening(offer) {
+    const panel = document.getElementById('opening-offer');
+    const actions = document.getElementById('opening-choices');
+    actions.replaceChildren();
+    panel.classList.toggle('hidden', !offer);
+    if (!offer) return;
+    setText('opening-title',offer.title);
+    setText('opening-text',offer.text);
+    for (const option of offer.actions) {
+        const button = document.createElement('button');
+        button.className = 'btn btn-sm';
+        button.textContent = option.title + ' · ' + option.minutes + ' мин';
+        button.onclick = () => sendAction(option.label);
+        actions.appendChild(button);
+    }
 }
 
 function renderShipmentPanel(episode) {

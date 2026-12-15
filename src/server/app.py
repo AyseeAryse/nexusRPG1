@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
-from src.world.location import normalize_location, merge_location
+from src.world.location import merge_location, planet_arrival
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
@@ -922,23 +922,13 @@ def api_map_move():
 
     # If moving to another planet — check routes, advance time
     if planet and planet != loc.get("planet"):
-        routes = engine.galaxy_map.get_routes_from(loc.get("planet", ""))
-        if planet not in routes:
+        flight = planet_arrival(engine.galaxy_map, loc["planet"], planet, city, district)
+        if not flight:
             return jsonify({"error": f"Нет маршрута до {planet}"}), 400
-        route = routes[planet]
-        try:
-            hours = int(route["time"].split("-")[0].split()[0])
-        except (ValueError, IndexError, AttributeError):
-            hours = 72
-
-        cities = engine.galaxy_map.list_cities(planet)
-        new_city = city or (cities[0] if cities else "?")
-        new_districts = engine.galaxy_map.list_districts(planet, new_city)
-        new_district = district or (new_districts[0]["name"] if new_districts else "?")
-        engine.state.current_location = normalize_location({
-            "planet": planet, "city": new_city,
-            "district": new_district, "place": place,
-        })
+        arrival, hours = flight
+        arrival["place"] = place
+        new_city, new_district = arrival["city"], arrival["district"]
+        engine.state.current_location = arrival
         engine._advance_time(hours * 60)
         engine._tick_world()
         # Space travel event

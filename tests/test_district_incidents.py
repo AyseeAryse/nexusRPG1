@@ -96,6 +96,10 @@ def compare_fixture(game, zone):
     area = households.district(e.state, zone)
     site_id = area["pressure_incident"]["site"]
     area["firms"][site_id]["jobs"] = 0
+    # Make competing civic pressures explicit instead of relying on the
+    # random UUID's household incomes to keep the opening vote contestable.
+    for home in area["homes"]:
+        home.update(cash=130, ties=2)
     q0 = area["firms"][site_id]["queue"]
     remaining = street(game)["incident"]["current"]["remaining"]
     for seed in range(1000):

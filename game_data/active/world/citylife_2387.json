@@ -3,6 +3,15 @@
     {"id": "public_backlog", "min_queue": 6, "headline": "Работы накопились к расчёту"},
     {"id": "repair_backlog", "skill": "engineering", "min_queue": 7, "headline": "Мастерская не успевает закрыть текущие заявки"}
   ],
+  "opening_flight": {
+    "specialization": "SPEC_PILOT",
+    "skill": 2,
+    "start": "bay",
+    "site": 0,
+    "destination": "hub",
+    "window": 360,
+    "wage": 240
+  },
   "lunar_filters": {
     "city": "Южнополярная колония",
     "hub": "link",

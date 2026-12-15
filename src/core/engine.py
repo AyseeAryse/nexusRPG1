@@ -25,7 +25,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import district_incidents, lunar_filters, supply_scene
+from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto
 # V5: Quest chains, companions, unique NPCs, confirmed reputation changes, world effects
@@ -463,6 +463,9 @@ class GameEngine:
             self.state.current_location = {"planet": "Земля", "city": "Нью-Токио", "district": "Индустриальный коридор", "place": ""}
         self.state.current_location = normalize_location(self.state.current_location)
 
+    def _set_local_start(self, geo, place):
+        self.state.current_location = normalize_location({**dict(zip(citylife.GEO, geo)), "place": place})
+
     # ========== GAME ACTIONS ==========
 
     def capture_turn(self):
@@ -545,6 +548,10 @@ class GameEngine:
             return {"immediate": ghetto.route(self, action.strip())}
         if action.strip().startswith(ghetto.PREFIX):
             return {"immediate": {"error":"Этот ход закрытой главы больше недоступен.", "game_state": self._get_client_state()}}
+
+        opening = opening_flight.route(self, action.strip())
+        if opening is not None:
+            return {"immediate": opening}
 
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
@@ -1014,6 +1021,11 @@ class GameEngine:
         if isinstance(biography, str) and biography.strip():
             parts.append(f"Биография героя: {biography.strip()[:1200]}")
         parts.extend(origin_context.prompt(char))
+        opening = opening_flight.view(self)
+        if opening:
+            parts.append("Открытая возможность: " + opening["text"])
+            parts.extend(a["title"] for a in opening["actions"])
+            parts.append("Вылет не был подтверждён. Только явное действие игрока может подтвердить вахту; она добровольная.")
         for key, label in (("roleplay_notes", "Черты героя"), ("story_hooks", "Возможные личные истории")):
             notes = char.get(key)
             if isinstance(notes, list):
@@ -1528,6 +1540,7 @@ class GameEngine:
 
         if self.state.ghetto:
             ghetto.advance(self.state, self._campaign_minute())
+        opening_flight.advance(self.state, self._campaign_minute())
         self._settle_background_shipment()
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire,
@@ -1655,6 +1668,11 @@ class GameEngine:
             self.state.critical_shipment = {
                 "stage": "briefing", "route": None, "opened_minute": self._campaign_minute(),
             }
+        opening = opening_flight.install(self)
+        if opening:
+            self.state.conversation_history.append({"role":"assistant","content":opening})
+            return {"narrative": opening, "game_state": self._get_client_state()}
+
         # ── Assign starting quests based on origin + specialization ──
         self._assign_starting_quests(origin_id, spec_id)
 
@@ -1690,6 +1708,7 @@ class GameEngine:
             return None
         view = citylife.view(self.state, self.streets, self.get_creation_data(), self._campaign_minute())
         view["filters"] = lunar_filters.view(self.state)
+        view["opening"] = opening_flight.view(self)
         if mvp.state_for(self.state):
             view.pop("incident", None)  # The older authored playtest has its own UI/actions.
         return view
