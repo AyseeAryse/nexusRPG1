@@ -12,7 +12,7 @@ DAY = 1440
 
 def snap(game):
     state = game[0].engine.state
-    return deepcopy((state.citylife[polar.KEY], state.citylife[ledger.KEY], state.citylife[lunar_filters.KEY]))
+    return deepcopy((state.citylife[polar.KEY], state.economic_ledger, state.citylife[lunar_filters.KEY]))
 
 
 def test_90_days_world_funds_base_freight_and_repairs_without_hero(game):
@@ -22,7 +22,7 @@ def test_90_days_world_funds_base_freight_and_repairs_without_hero(game):
     assert client.post("/api/save", json={"slot_name": "opening"}).get_json()["success"]
     initial, opened, initial_stock = snap(game)
     assert initial["contract"]["state"] == "authorised"
-    assert ledger.balance(opened, polar.TREASURY) == 600
+    assert ledger.balance(opened, polar.TREASURY) == 900
     assert ledger.balance(opened, polar.FREIGHT) == 1250
     assert ledger.balance(opened, polar.MAINTENANCE) == 1150
 
@@ -45,14 +45,18 @@ def test_90_days_world_funds_base_freight_and_repairs_without_hero(game):
     assert contract["quote"] == {"units": 3, "crew": 165, "terminal": 360, "cost": 525, "margin": 95, "price": 620}
     assert contract["invoice"]["paid_minute"] == case["opened_minute"] + 6 * DAY
     assert ledger.balance(journal, polar.CARRIER) == 895
-    assert ledger.balance(journal, polar.FREIGHT) == 630
+    assert ledger.balance(journal, polar.FREIGHT) == 630 - sum(r["reallocated"] for r in case["repair_orders"].values())
     assert len(case["repair_orders"]) == 18
     assert stock["received"] == 3
     assert sum(r["funded"] for r in case["repair_orders"].values()) == stock["remanufactured"]
     assert stock["stock"] == initial_stock["stock"] + stock["received"] + stock["remanufactured"] - stock["issued"]
-    assert 1150 - ledger.balance(journal, polar.MAINTENANCE) == ledger.balance(journal, polar.WORKSHOP)
+    additions = sum(row["amount"] for row in journal["entries"].values()
+                    if row["payee"] == polar.MAINTENANCE and row["id"].startswith("charter_budget:"))
+    assert 1150 + additions - ledger.balance(journal, polar.MAINTENANCE) == ledger.balance(journal, polar.WORKSHOP)
     assert ledger.reconcile(journal)
-    assert sum(a["opening"] for a in journal["accounts"].values()) == sum(a["balance"] for a in journal["accounts"].values())
+    external = sum(r["amount"] for r in journal["entries"].values() if r["payer_external"])
+    assert sum(a["opening"] for a in journal["accounts"].values()) + external == sum(
+        a["balance"] for a in journal["accounts"].values())
     assert api.engine.state.character["credits"] == start_cash
 
     api.engine = type(api.engine)(**paths)
@@ -77,11 +81,11 @@ def test_tariff_uses_slots_and_defers_unfunded_stock_recovery(game):
     with pytest.raises(ValueError, match="does not fit"):
         polar.tariff(route, 5, 3)
     # Stress case: same colony and stock, but updated unit costs exceed its earmark.
-    case["repair_unit_cost"] = 1151
+    case["repair_unit_cost"] = 1400
     api.engine._advance_time(10 * DAY)
     assert sum(r["requested"] for r in case["repair_orders"].values()) > 0
     assert all(r["funded"] == 0 for r in case["repair_orders"].values())
-    j = api.engine.state.citylife[ledger.KEY]
+    j = api.engine.state.economic_ledger
     assert ledger.balance(j, polar.MAINTENANCE) == 1150
     assert ledger.balance(j, polar.WORKSHOP) == 0
     assert ledger.reconcile(j)

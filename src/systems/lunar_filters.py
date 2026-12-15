@@ -101,6 +101,11 @@ def settle(s, day, block, content=None, extra_shift=False):
         "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
         "extra_shift": bool(extra_shift),
     }
+    funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
+    if funding.get("missed_assessments"):
+        row["missed_assessments"] = funding["missed_assessments"]
+    if funding.get("reallocated"):
+        row["charter_reallocation"] = True
     if requested > repaired:
         row["unfunded_repairs"] = requested - repaired
     w["reports"] = (w["reports"] + [row])[-supply.RECEIPTS:]
@@ -124,6 +129,10 @@ def report(row):
             tag = "delay"
         text.append(f"Отложено замен: {len(row['unserved'])} ({', '.join(row['affected'])}). "
                     f"Аварийное обслуживание стоило домохозяйствам {row['cost']} ₡.")
+    if row.get("missed_assessments"):
+        text.append("Очередной взнос по хартии не поступил.")
+    if row.get("charter_reallocation"):
+        text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
     if row.get("unfunded_repairs"):
         text.append(f"Целевая смета не покрыла восстановление: {row['unfunded_repairs']} мод.")
     if row["extra_shift"]:

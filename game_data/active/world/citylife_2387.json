@@ -55,6 +55,7 @@
     "item": "C_RATION_3D",
     "kg_per_lot": 20,
     "delay_queue": 12,
+    "finance": {"kitchen_opening": 40000, "sponsor_opening": 1800, "replacement_target_lots": 18},
     "histories": [
       {
         "title": "Последний рейс матери",

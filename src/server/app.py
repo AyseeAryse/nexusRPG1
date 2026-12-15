@@ -480,9 +480,8 @@ def api_shop_buy():
         return jsonify({"error": "Цена изменилась. Обнови витрину."}), 409
     if credits < item["price"]:
         return jsonify({"error": f"Недостаточно кредитов. Нужно: ₡{item['price']:,}, у вас: ₡{credits:,}"}), 400
-    supply.sale(engine.state, item)
-    # Deduct credits and add to inventory
-    engine.state.character["credits"] = credits - item["price"]
+    if not supply.sale(engine.state, item, engine._campaign_minute()):
+        engine.state.character["credits"] = credits - item["price"]
     engine.state.inventory.append({
         "id": item["id"], "name": item["name"], "qty": 1,
         "type": item["category"], "stats": item["stats"],

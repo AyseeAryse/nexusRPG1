@@ -5,7 +5,9 @@ CURRENCY = "credit"
 
 
 def book(state):
-    return state.citylife.setdefault(KEY, {"version": 1, "accounts": {}, "entries": {}})
+    if not state.economic_ledger:
+        state.economic_ledger = {"version": 1, "accounts": {}, "entries": {}}
+    return state.economic_ledger
 
 
 def open_account(journal, account, opening, basis):
@@ -65,6 +67,13 @@ def reconcile(journal):
     totals = {key: account["opening"] for key, account in journal["accounts"].items()}
     for row in journal["entries"].values():
         amount = row["amount"]
+        if type(amount) is not int or amount <= 0:
+            return False
+        if row["payer_external"] and not row["imported"]:
+            if type(row["payer_before"]) is not int or row["payer_before"] < amount:
+                return False
+            if row["payer_before"] - amount != row["payer_after"]:
+                return False
         if not row["payer_external"]:
             key = row["payer"]
             if totals[key] != row["payer_before"] or totals[key] < amount:
