@@ -110,6 +110,11 @@ def view(e, now):
     if pending and not e.combat_engine.in_combat and s.phase == "playing":
         offer("wait", "Не вмешиваться до закрытия брони", c["expires"] - now)
     route = content["routes"].get(p["route"]) if content else None
+    reserve = s.citylife.get("lunar_filters", {})
+    registered = reserve.get("story_receipt")
+    reserve_receipt = None
+    if registered:
+        reserve_receipt = {"day": registered["day"] - citylife.day_at(c["minute"]), "units": registered["units"]}
     return {
         "title": "Чужая подпись", "actions": actions, "minutes_left": max(0, c["expires"] - now),
         "personal_cash": s.character.get("credits", 0), "company_cash": cash,
@@ -117,6 +122,9 @@ def view(e, now):
         "scope": "использован" if mandate and mandate.get("used") else "действует" if delegated and pending else "нет",
         "order": c["order"], "stage": p["stage"], "notice": c["notice"] if local and pending else None,
         "units": route["delivered"] if route else None,
+        "reserve_receipt": reserve_receipt,
+        "reserve_status": ("recorded" if reserve_receipt else "historical"
+                           if reserve.get("registered") or not reserve else "pending"),
         "arrival_days": critical_shipment.dispatch_days(p, route) + content["voyage_days"] if route else None,
     }
 
@@ -168,5 +176,14 @@ def facts(v):
             f"Мандат: {v['scope']}. Допуск подписывает инспектор.")
     if v["order"]:
         source = {"personal": "личная оплата", "company": "оплата компанией", "regular": "штатная приёмка без доплаты"}
-        text += f" Бронь: {source[v['order']['source']]}; модулей {v['units']}, прибытие через {v['arrival_days']} суток от начала дела."
+        text += f" Бронь: {source[v['order']['source']]}; модулей в рейсе: {v['units']}."
+        text += (f" Рейс прибыл на {v['arrival_days']}-е сутки от начала дела." if v["stage"] == "arrived"
+                 else f" Рейс ожидается на {v['arrival_days']}-е сутки от начала дела.")
+        if v["reserve_receipt"]:
+            receipt = v["reserve_receipt"]
+            text += f" Зачислено в лунный резерв: {receipt['units']}, на {receipt['day']}-е сутки от начала дела."
+        elif v["stage"] == "arrived" and v["reserve_status"] == "pending":
+            text += " Зачисление в лунный резерв ещё не зарегистрировано."
+        elif v["stage"] == "arrived":
+            text += " Дата зачисления в лунный резерв не подтверждена."
     return text

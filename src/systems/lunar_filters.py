@@ -62,6 +62,7 @@ def inbound(s, w, content, cutoff):
     if arrived > cutoff:
         return 0
     w["registered"] = True
+    w["story_receipt"] = {"day": cutoff // critical_shipment.MINUTES_PER_DAY, "units": route["delivered"]}
     return route["delivered"]
 
 

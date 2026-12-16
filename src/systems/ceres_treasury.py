@@ -2,6 +2,8 @@
 from copy import deepcopy
 from hashlib import sha256
 
+from src.content.origin_context import is_magnate
+
 from . import economic_ledger as ledger, mineral_market as mineral, ceres_royalty_works as civic
 
 FILE = "CERES_TREASURY_2387.json"
@@ -13,7 +15,6 @@ MINUTES = 30
 ACQUIRE = "Купить концессию Цереры · "
 ACQUISITION = "private_concession"
 VENTURE = "Ceres:private_project_company"
-MAGNATE = "ORIGIN_UNIQUE_MAGNATE"
 
 SERVICES = "Ceres:common_infrastructure_receipts"
 SURVEY = "Ceres:geological_survey_receipts"
@@ -292,7 +293,7 @@ def _acquisition_quotes(e):
     m, key = solar_exchange.local_market(s)
     c = s.character
     if (key != "belt" or s.phase != "playing" or e.combat_engine.in_combat
-            or c.get("origin") != MAGNATE or c.get("age", 0) < 18
+            or not is_magnate(c) or c.get("age", 0) < 18
             or s.economic_scale.get("preset", {}).get("id") != economic_scale.LIVING_PROFILE
             or not all(s.current_location.get(k) == val for k, val in m["ports"]["belt"].items())):
         return []
@@ -355,7 +356,7 @@ def investment(s):
     from . import solar_exchange
 
     m, key = solar_exchange.local_market(s)
-    if key != "belt" or s.phase != "playing" or s.character.get("origin") != MAGNATE:
+    if key != "belt" or s.phase != "playing" or not is_magnate(s.character):
         return None
     t = state(m)
     deal = t.get(ACQUISITION) if t else None

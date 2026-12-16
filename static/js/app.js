@@ -46,6 +46,7 @@ let gameState = null;
 let selectedPreset = null;
 let startEpisode = null;
 let isSending = false;
+let worldPanelRevision = 0;
 let creationMode = null;
 let creationData = null;
 let customChar = { origin: null, formative: null, specialization: null, attributes: {}, skills: {} };
@@ -1034,10 +1035,14 @@ async function sendAction(text = null, display = null) {
         const current = await apiFetch('/api/state');
         if (current.phase) { gameState = current; updateGameUI(gameState); }
     } finally {
+        // The stream has been consumed; /api/world must not compete with its game lock.
+        const side = document.getElementById('side-panel');
+        const worldVisible = !side.classList.contains('hidden') && side.dataset.current === 'world';
+        if (worldVisible) await renderWorldPanel(document.getElementById('side-panel-content'), true);
         isSending = false;
         document.getElementById('btn-send').disabled = false;
-        const side = document.getElementById('side-panel');
-        if (!(gameState?.mvp || gameState?.ghetto) || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
+        if (side.classList.contains('hidden') || (side.dataset.current !== 'world' &&
+            (!(gameState?.mvp || gameState?.ghetto) || side.dataset.current !== 'map'))) input.focus();
     }
 }
 
@@ -1254,7 +1259,7 @@ function renderOpening(offer) {
         const button = document.createElement('button');
         button.className = 'btn btn-sm';
         button.textContent = option.title + ' · ' + option.minutes + ' мин';
-        button.onclick = () => sendAction(option.label);
+        button.onclick = () => sendAction(option.label, option.title);
         actions.appendChild(button);
     }
 }
@@ -1316,11 +1321,16 @@ function renderHeir(freight) {
     const balances = `Личные средства: ${freight.personal_cash} ₡ · Бюджет компании на рейс: ${freight.company_cash} ₡ · Мандат: ${freight.scope}.`;
     setText('heir-status', freight.order ? balances : balances + ` Бронь закрывается через ${freight.minutes_left} мин.`);
     const paidBy = {personal: 'из личных средств', company: 'из бюджета компании', regular: 'штатная приёмка без доплаты'};
-    const ship = freight.stage === 'arrived' ? 'Груз принят' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const arrived = freight.stage === 'arrived';
+    const ship = arrived ? 'Рейс прибыл' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const stock = freight.reserve_receipt;
+    const reserveNote = stock ? ` Зачислено в лунный резерв: ${stock.units} на ${stock.day}-е сутки.`
+        : !arrived ? '' : freight.reserve_status === 'pending' ? ' Зачисление в лунный резерв ещё не зарегистрировано.'
+        : ' Дата зачисления в лунный резерв не подтверждена.';
     const receipt = freight.receipt;
     const paymentNote = receipt ? ` Проводка: ${receipt.amount} ₡ → TerraLogistics. Игровая минута: ${receipt.minute}.` : '';
     setText('heir-notice', freight.order
-        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
+        ? `${ship}. Модулей в рейсе: ${freight.units}. ${arrived ? 'Прибытие' : 'Ожидаемое прибытие'}: ${freight.arrival_days}-е сутки от начала дела.${reserveNote} Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
         : [freight.notice, freight.reserve_basis].filter(Boolean).join(' '));
     freight.actions.forEach(choice => {
         const button = document.createElement('button');
@@ -1557,6 +1567,7 @@ function togglePanel(panel, destination = null) {
     const sp = document.getElementById('side-panel');
     if (!sp.classList.contains('hidden') && sp.dataset.current === panel && !destination) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
+    worldPanelRevision++;
     sp.dataset.current = panel;
     desktopTab(panel);
     const title = document.getElementById('side-panel-title');
@@ -1579,10 +1590,15 @@ function togglePanel(panel, destination = null) {
         factions:      ['ФРАКЦИИ',        renderFactionsPanel],
     };
     const p = panels[panel];
-    if (p) { title.textContent = p[0]; p[1](content,destination); }
+    if (p) {
+        title.textContent = p[0];
+        if (panel === 'world') renderWorldPanel(content);
+        else p[1](content, destination);
+    }
 }
 
 function closeSidePanel() {
+    worldPanelRevision++;
     const panel = document.getElementById('side-panel');
     panel.classList.add('hidden');
     panel.dataset.current = '';
@@ -1872,10 +1888,25 @@ function updateCreditsUI(credits) {
     if (gameState) renderDesk(gameState);
 }
 
-async function renderWorldPanel(container) {
-    container.innerHTML = '<div class="empty-state">Загрузка...</div>';
+async function renderWorldPanel(container, refresh = false) {
+    const revision = ++worldPanelRevision;
+    const scroll = refresh ? container.scrollTop : 0;
+    const showAccounts = refresh && container.querySelector('.public-accounts')?.open;
+    if (!refresh) container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
-        const data = await (await fetch('/api/world')).json();
+        const options = {signal: AbortSignal.timeout(4000)};
+        let response = await fetch('/api/world', options);
+        if (revision !== worldPanelRevision) return;
+        if (response.status === 409 && refresh) {
+            // A completed turn may still be releasing its stream lock.
+            await sleep(120);
+            if (revision !== worldPanelRevision) return;
+            response = await fetch('/api/world', options);
+        }
+        if (revision !== worldPanelRevision) return;
+        if (!response.ok) throw new Error('World snapshot unavailable');
+        const data = await response.json();
+        if (revision !== worldPanelRevision) return;
         let html = '';
 
         // Economy
@@ -1924,7 +1955,7 @@ async function renderWorldPanel(container) {
         ];
         if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
-        if (data.public_accounts_available) addPublicAccounts(container);
+        if (data.public_accounts_available) addPublicAccounts(container, showAccounts);
         if (data.market) {
             const market = data.market;
             const card = document.createElement('div');
@@ -2092,10 +2123,14 @@ async function renderWorldPanel(container) {
             if (data.market) container.querySelector('.world-market').after(local);
             else container.prepend(local);
         }
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
+        if (refresh) container.scrollTop = scroll;
+    } catch {
+        if (revision !== worldPanelRevision) return;
+        container.innerHTML = '<div class="empty-state">Сводка недоступна. Открой «Мир» заново.</div>';
+    }
 }
 
-function addPublicAccounts(container) {
+function addPublicAccounts(container, initiallyOpen = false) {
     const box = document.createElement('details');
     box.className = 'world-market public-accounts';
     const heading = document.createElement('summary');
@@ -2173,6 +2208,7 @@ function addPublicAccounts(container) {
             loading = false;
         }
     });
+    if (initiallyOpen) box.open = true;
 }
 
 function showWorldEvent(data) {
