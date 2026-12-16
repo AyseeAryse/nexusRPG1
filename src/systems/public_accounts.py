@@ -39,7 +39,8 @@ def _kind(entry_id, direction):
         return "other_in"
     if entry_id.startswith("regional:") and (":site:" in entry_id or entry_id.endswith(":player")):
         return "wages"
-    if entry_id.startswith("polar_procurement:settle:") or entry_id.endswith(":received"):
+    if (entry_id.startswith("polar_procurement:settle:") or entry_id.endswith(":received")
+            or (entry_id.startswith("corridor:filters:") and entry_id.endswith((":principal", ":fee")))):
         return "freight"
     if entry_id.startswith("polar_procurement:repair:"):
         return "repair"
@@ -181,6 +182,13 @@ def view(s, now):
             "payment_types": [_fact(label, fact["out"][key]) for key, label in SPENDS.items() if fact["out"].get(key)],
             "accounts": rows, "separate_facts": facts,
         })
+        if name == "polar_supply" and (debt := market_network.loan_due(s.citylife[market_network.KEY])):
+            books[-1]["separate_facts"] += [
+                _fact("Непогашенная ссуда перевозчика под бронь (не долг сметы)", debt["principal"]),
+                _fact("Комиссия перевозчика к приёмке (в пределах накладной)", debt["fee"]),
+                _fact("Приёмка по графику, день кампании", debt["days"], "дн."),
+            ]
+            books[-1]["contract_credit"] = debt
     report = {"place": loc.get("city"), "window_days": WINDOW, "books": books}
     if any("interprogram" in b for b in books):
         report["combined"] = {k: sum(b[k] for b in books) for k in ("opening", "received", "paid", "cash")}
@@ -205,6 +213,9 @@ def route(e, action):
         label = "сверено" if b["balanced"] else "остаток расходится с проводками"
         lines.append(f"{b['title']}: {b['opening']} ₡ на старте, получено {b['received']} ₡, "
                      f"оплачено {b['paid']} ₡, остаток {b['cash']} ₡ ({label}).")
+        if debt := b.get("contract_credit"):
+            lines.append(f"Ссуда перевозчика под бронь накладной: тело {debt['principal']} ₡, "
+                         f"комиссия {debt['fee']} ₡ к приёмке. Это не дополнительный долг сметы.")
         if (flow := b.get("interprogram")) is not None:
             lines.append(f"Переводы между программами: +{flow['received']} / −{flow['paid']} ₡. "
                          "Не новые доходы или выплаты из совокупной сметы.")

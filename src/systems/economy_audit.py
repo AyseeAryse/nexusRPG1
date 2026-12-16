@@ -49,6 +49,7 @@ def inspect(state):
         )
     m = state.citylife.get(market_network.KEY)
     if m:
+        accuracy["calloff_credit"] = market_network.credit_reconciles(state, m)
         order = m["order"]
         accuracy["calloff_escrow"] = ledger.balance(j, market_network.ESCROW) == (order["total"] if order else 0)
         accuracy["module_custody"] = (

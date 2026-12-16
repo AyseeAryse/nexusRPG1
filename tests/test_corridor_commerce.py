@@ -203,7 +203,8 @@ def test_credit_is_finite_and_repaid_only_after_receipt(game):
             s = api.engine.state
             j = s.economic_ledger
             api.engine._advance_time(5 * DAY)
-            assert j["entries"][ref + ":received"]["amount"] == 270
+            assert j["entries"][ref + ":received"]["amount"] == 134
+            assert j["entries"][ref + ":principal"]["payer"] == network.ESCROW
             assert j["entries"][ref + ":principal"]["minute"] == j["entries"][ref + ":received"]["minute"]
             assert ledger.balance(j, network.LENDER) == 404
         accounts(s, s.citylife[network.KEY])

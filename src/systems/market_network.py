@@ -110,6 +110,112 @@ def can_book(state, m, spec):
             and ledger.balance(j, BUYER) >= spec["invoice_total"])
 
 
+def collateral(j, order):
+    reserved = j["entries"].get(order["id"] + ":reserved")
+    return (_leg(reserved, order["id"], BUYER, ESCROW, order["total"])
+            and ledger.balance(j, ESCROW) == order["total"])
+
+
+def _leg(row, ref, payer, payee, amount):
+    return bool(row and row["reference"] == ref and row["payer"] == payer
+                and row["payee"] == payee and row["amount"] == amount
+                and not row.get("payer_external") and not row.get("payee_external"))
+
+
+def loan_due(m):
+    order = m["order"] or {}
+    loan = order.get("credit")
+    if not loan:
+        return None
+    return {**{k: loan[k] for k in ("principal", "fee")}, "days": loan["due_day"] - m["epoch"]}
+
+
+def settle_invoice(state, order, day):
+    """Settle the full invoice once, after arrival, without routing collateral twice."""
+    if not collateral(state.economic_ledger, order):
+        raise ValueError("Accepted invoice does not match its reserved funds")
+    credit = order.get("credit")
+    direct = credit and credit.get("settlement") == "reserved_invoice"
+    if direct:
+        # New disbursements come with an assignment of proceeds. No exposure
+        # to the carrier's other creditors on the day the invoice is paid.
+        balance = order["total"] - credit["principal"] - credit["fee"]
+        if balance < 0:
+            raise ValueError("Assigned debt exceeds confirmed invoice")
+        for key, label in (("principal", "Возврат тела ссуды из подтверждённой оплаты"),
+                           ("fee", "Комиссия кредитной линии из подтверждённой оплаты")):
+            if credit[key]:
+                posting(state, order, key, ESCROW, LENDER, credit[key], day, label)
+        if balance:
+            posting(state, order, "received", ESCROW, CARRIER, balance, day,
+                    "Перевозчику перечислен остаток принятой накладной")
+    else:
+        posting(state, order, "received", ESCROW, CARRIER, order["total"], day,
+                "Лунная партия принята и оплачена")
+        if credit:
+            # Existing disbursements retain their original terms.
+            for key, label in (("principal", "Погашение оборотной ссуды"),
+                               ("fee", "Вознаграждение кредитору")):
+                if credit[key]:
+                    posting(state, order, key, CARRIER, LENDER, credit[key], day, label)
+
+
+def credit_reconciles(state, m):
+    """Corroborate contract exposure and receipts, not only net cash."""
+    entries = state.economic_ledger["entries"]
+    active = m["order"] or {}
+    active_loan = active.get("credit")
+    cfg = m["policy"]["credit"]
+    book = {key: row for key, row in entries.items() if key.startswith("corridor:filters:")}
+    debits = set()
+    verified = set()
+    for key, draw in book.items():
+        if not key.endswith(":draw"):
+            continue
+        ref = key.rsplit(":", 1)[0]
+        debits.add(ref)
+        principal = draw["amount"]
+        held = book.get(ref + ":reserved")
+        if (not _leg(draw, ref, LENDER, CARRIER, principal)
+                or not 0 < principal <= cfg["draw_cap"]
+                or not held or not _leg(held, ref, BUYER, ESCROW, held["amount"])
+                or held["minute"] > draw["minute"]
+                or ref + ":expired" in book):
+            return False
+        fee = (principal * cfg["fee_bp"] + 9999) // 10000
+        if principal + fee > held["amount"]:
+            return False
+        if ref == active.get("id"):
+            if (not active_loan or active_loan["principal"] != principal or active_loan["fee"] != fee
+                    or active_loan["due_day"] != active.get("arrival_day")
+                    or draw["minute"] != minute(active["dispatched_day"])
+                    or not collateral(state.economic_ledger, active)):
+                return False
+            continue
+        paid = book.get(ref + ":principal")
+        if not paid or paid["payer"] not in (CARRIER, ESCROW):
+            return False
+        payer = paid["payer"]
+        due = draw["minute"] + m["policy"]["lunar"]["voyage_days"] * DAY
+        if paid["minute"] != due or not _leg(paid, ref, payer, LENDER, principal):
+            return False
+        verified.add(ref + ":principal")
+        gross = held["amount"]
+        net = gross - principal - fee if payer == ESCROW else gross
+        for suffix, source, target, amount in ((":fee", payer, LENDER, fee),
+                                               (":received", ESCROW, CARRIER, net)):
+            key = ref + suffix
+            leg = book.get(key)
+            if amount and (_leg(leg, ref, source, target, amount) and leg["minute"] == due):
+                if suffix == ":fee":
+                    verified.add(key)
+            elif amount or leg:
+                return False
+    return ((not active_loan or active.get("id") in debits)
+            and verified == {key for key in book if key.endswith((":principal", ":fee"))}
+            and (not active_loan or active["id"] + ":received" not in book))
+
+
 def dispatch_filters(state, m, row, day, spec):
     order = m["order"]
     points = spec["points_per_module"] * spec["quantity"]
@@ -117,6 +223,9 @@ def dispatch_filters(state, m, row, day, spec):
         row["filters_waiting"] = order["quantity"]
         return
     j = state.economic_ledger
+    if not collateral(j, order):
+        row["filters_waiting"] = order["quantity"]
+        return
     shortfall = max(0, dispatch_cost(spec) - ledger.balance(j, CARRIER))
     if shortfall:
         credit = m["policy"]["credit"]
@@ -127,7 +236,8 @@ def dispatch_filters(state, m, row, day, spec):
             return
         posting(state, order, "draw", LENDER, CARRIER, shortfall, day,
                 "Оборотная ссуда под заключённый договор перевозки")
-        order["credit"] = {"principal": shortfall, "fee": fee, "due_day": day + spec["voyage_days"]}
+        order["credit"] = {"principal": shortfall, "fee": fee, "due_day": day + spec["voyage_days"],
+                           "settlement": "reserved_invoice"}
     qty = order["quantity"]
     for suffix, dest, amount, label in (
         ("modules", WAREHOUSE, qty * spec["unit_cost"], "Списано со склада годных модулей"),
@@ -175,13 +285,9 @@ def begin(state, day, lunar_stock):
     order = m["order"]
     if order and order.get("arrival_day", day + 1) <= day:
         arrival_day = order["arrival_day"]
-        posting(state, order, "received", ESCROW, CARRIER, order["total"],
-                arrival_day, "Лунная партия принята и оплачена")
-        credit = order.get("credit")
-        if credit:
-            for name, reason in (("principal", "Погашение оборотной ссуды"), ("fee", "Вознаграждение кредитору")):
-                if credit[name]:
-                    posting(state, order, name, CARRIER, LENDER, credit[name], arrival_day, reason)
+        settle_invoice(state, order, arrival_day)
+        if order.get("credit"):
+            row["filter_credit_settled"] = True
         qty = order["quantity"]
         m["in_transit"] -= qty
         m["received"] += qty
@@ -271,6 +377,8 @@ def feed(state):
             bits.append(f"На Луну отправлено модулей: {r['filters_dispatched']}.")
         if r.get("filters_received"):
             bits.append(f"Лунная смена приняла модулей: {r['filters_received']}.")
+        if r.get("filter_credit_settled"):
+            bits.append("Оборотная ссуда перевозчика по этой партии погашена после приёмки.")
         if r.get("food_waiting"):
             bits.append(f"Нью-Токио ждёт районные рационы: {r['food_waiting']} партий не прошли перегрузку.")
         if r.get("food_accepted"):
