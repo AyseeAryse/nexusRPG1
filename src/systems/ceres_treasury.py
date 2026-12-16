@@ -10,6 +10,10 @@ FUND = "Ceres:charter_treasury"
 WALLET = "hero:wallet"
 PREFIX = "Софинансировать разведку Цереры · "
 MINUTES = 30
+ACQUIRE = "Купить концессию Цереры · "
+ACQUISITION = "private_concession"
+VENTURE = "Ceres:private_project_company"
+MAGNATE = "ORIGIN_UNIQUE_MAGNATE"
 
 SERVICES = "Ceres:common_infrastructure_receipts"
 SURVEY = "Ceres:geological_survey_receipts"
@@ -99,48 +103,60 @@ def _levy(s, v, t, day, minute):
                 mineral.notice(v, day, f"Участок «{site['label']}» приостановлен: не оплачено содержание. Договоры в пути сохраняются.")
 
 
+def _transferable(v, site, rec):
+    return bool(rec.get("suspended") and rec["remaining"]
+                and not any(o["site"] == site["id"] for o in v["orders"]))
+
+
+def _buyers(j, v, cfg, holder):
+    candidates = {SPONSOR}
+    candidates.update(owner(x, v["sites"][x["id"]]) for x in v["cfg"]["sites"]
+                      if v["sites"][x["id"]]["permitted"]
+                      and not v["sites"][x["id"]].get("suspended")
+                      and x["id"] not in v["paused_sites"])
+    # A player may fund and operate one project, but the AI may not use
+    # that company's cash to sign subsequent purchases on the player's behalf.
+    candidates.difference_update((holder, VENTURE))
+    return sorted((n for n in candidates
+                   if ledger.balance(j, n) >= cfg["asset_value"] + cfg["buyer_reserve"]),
+                  key=lambda n: (-ledger.balance(j, n), n))
+
+
+def _sale(j, t, rec, holder, buyer, ref, minute):
+    price, dues = t["cfg"]["asset_value"], rec["fee_arrears"]
+    ledger.transfer(j, ref + ":dues", buyer, FUND, dues, minute, "Новый держатель погашает долг участка", ref)
+    if price > dues:
+        ledger.transfer(j, ref + ":seller", buyer, holder, price - dues, minute,
+                        "Остаток цены оборудования прежнему держателю", ref)
+    t["fees"] += dues
+    t["assets"] += 1
+    rec.update(owner=buyer, fee_arrears=0, missed=0, suspended=False)
+
+
 def _transfer_sites(s, v, t, day, minute):
     j, cfg = s.economic_ledger, t["cfg"]
     for site in v["cfg"]["sites"]:
         sid = site["id"]
         r = v["sites"][sid]
-        if not r.get("suspended") or not r["remaining"] or any(o["site"] == sid for o in v["orders"]):
+        if not _transferable(v, site, r):
             continue
         holder = owner(site, r)
         # Receipts in transit may have restored solvency; prefer clearing debt to selling the asset.
         dues = r["fee_arrears"]
         ref = f"ceres:asset:{sid}:{day}"
         if ledger.balance(j, holder) >= dues + site["work_cost"]:
-            ledger.transfer(j, ref+":cure", holder, FUND, dues, minute, "Оператор погасил просрочку", ref)
+            ledger.transfer(j, ref + ":cure", holder, FUND, dues, minute, "Оператор погасил просрочку", ref)
             t["fees"] += dues
+            r.update(fee_arrears=0, missed=0, suspended=False)
             label = "Оператор погасил просрочку и возобновил работы на участке"
         else:
-            # No universal bailout. A transfer needs a solvent independent bidder
-            # and an accepted bid that covers arrears and leaves a buyer reserve.
-            candidates = {SPONSOR}
-            candidates.update(owner(x, v["sites"][x["id"]]) for x in v["cfg"]["sites"]
-                              if v["sites"][x["id"]]["permitted"]
-                              and not v["sites"][x["id"]].get("suspended")
-                              and x["id"] not in v["paused_sites"])
+            buyers = _buyers(j, v, cfg, holder)
             price = cfg["asset_value"]
-            buyers = sorted((n for n in candidates if n != holder
-                             and ledger.balance(j, n) >= price + cfg["buyer_reserve"]),
-                            key=lambda n: (-ledger.balance(j, n), n))
             if not buyers or price < dues:
                 continue
-            bidder = buyers[0]
-            ledger.transfer(j, ref+":dues", bidder, FUND, dues, minute, "Новый держатель погашает долг участка", ref)
-            if price > dues:
-                ledger.transfer(j, ref+":seller", bidder, holder, price-dues, minute,
-                                "Остаток цены оборудования прежнему держателю", ref)
-            t["fees"] += dues
-            t["assets"] += 1
-            r["owner"] = bidder
+            _sale(j, t, r, holder, buyers[0], ref, minute)
             label = f"Права и оборудование выкуплены за {price} ₡, долг погашен. Остаток руды сохранён на участке"
-        r["fee_arrears"] = r["missed"] = 0
-        r["suspended"] = False
         mineral.notice(v, day, f"{label} «{site['label']}».")
-
 
 def geology(seed, p):
     digits = sha256(f"{seed}:ceres-v1:{p['id']}".encode()).hexdigest()[:12]
@@ -269,16 +285,104 @@ def _command(quote):
     return f"{PREFIX}{p['id']}:{day}:{public_cash}:{private_cash}"
 
 
-def options(e):
-    quote = _player_quote(e)
-    if not quote:
+def _acquisition_quotes(e):
+    from . import economic_scale, solar_exchange
+
+    s = e.state
+    m, key = solar_exchange.local_market(s)
+    c = s.character
+    if (key != "belt" or s.phase != "playing" or e.combat_engine.in_combat
+            or c.get("origin") != MAGNATE or c.get("age", 0) < 18
+            or s.economic_scale.get("preset", {}).get("id") != economic_scale.LIVING_PROFILE
+            or not all(s.current_location.get(k) == val for k, val in m["ports"]["belt"].items())):
         return []
-    _, p, _, private_cash = quote
-    return [{"title": f"Внести безвозвратно {private_cash} ₡ из личных средств: «{p['label']}»",
-             "action": _command(quote)}]
+    t = state(m)
+    if not t or ACQUISITION in t or t["next_dues"] is None:
+        return []
+    v, j, cfg = m[mineral.KEY], s.economic_ledger, t["cfg"]
+    day, now = m["last_day"], e._campaign_minute()
+    if now < solar_exchange.moment(day) or now + MINUTES >= solar_exchange.moment(day + 1):
+        return []
+    quotes = []
+    for site in v["cfg"]["sites"]:
+        sid = site["id"]
+        rec = v["sites"][sid]
+        if not rec["permitted"] or sid in v["paused_sites"] or not _transferable(v, site, rec):
+            continue
+        holder = owner(site, rec)
+        ref = f"ceres:asset:{sid}:{day}"
+        dues, price = rec["fee_arrears"], cfg["asset_value"]
+        reserve = max(cfg["buyer_reserve"], site["work_cost"] + cfg["site_fee"])
+        if (holder == VENTURE or not 0 < dues <= price or c["credits"] < price + reserve
+                or ledger.balance(j, holder) >= dues + site["work_cost"]
+                or _buyers(j, v, cfg, holder)
+                or any(f"{ref}:{suffix}" in j["entries"] for suffix in ("dues", "seller", "cure", "capital"))):
+            continue
+        # The action carries the observed day and terms, so a stale UI cannot
+        # silently accept a new amount or a different scheduled sale.
+        snapshot = sha256(f"{holder}:{rec['remaining']}:{rec['contracted']}".encode()).hexdigest()[:16]
+        command = f"{ACQUIRE}{sid}:{day}:{price}:{dues}:{reserve}:{snapshot}"
+        quotes.append((command, site, rec, holder, ref, price, dues, reserve))
+    return quotes
+
+
+def _acquire(e, action):
+    quote = next((q for q in _acquisition_quotes(e) if q[0] == action), None)
+    if quote is None:
+        return {"error": "Выкуп недоступен: проверь предложение, личный капитал и полномочия кассы порта.",
+                "game_state": e._get_client_state()}
+    _, site, rec, holder, ref, price, dues, reserve = quote
+    s = e.state
+    m, j = s.solar_exchange, s.economic_ledger
+    t = state(m)
+    minute = e._campaign_minute() + MINUTES
+    ledger.open_account(j, VENTURE, 0, "Вклад владельца в одну проектную компанию, не личный кошелёк или публичная смета.")
+    ledger.transfer(j, ref + ":capital", WALLET, VENTURE, price + reserve, minute,
+                    "Личный вклад в капитал компании; цена концессии и оборотный резерв", ref, wallet=s.character)
+    _sale(j, t, rec, holder, VENTURE, ref, minute)
+    t[ACQUISITION] = {"site": site["id"], "ref": ref, "price": price, "dues": dues,
+                      "reserve": reserve, "seller": holder, "minute": minute}
+    mineral.notice(m[mineral.KEY], m["last_day"], f"Концессия «{site['label']}» переоформлена. "
+                   "Долг погашен, запас руды сохранён на участке.")
+    s.conversation_history.append({"role": "user", "content": f"Выкуп концессии «{site['label']}»"})
+    return e._finish_timed_action("Выкуп концессии",
+        f"В компанию внесено {price + reserve} ₡ из личных средств. Цена выкупа {price} ₡, "
+        f"включая {dues} ₡ долга; {reserve} ₡ осталось компании для работы. "
+        "Руда не поступила в инвентарь. Прибыли без продаж нет.", MINUTES)
+
+
+def investment(s):
+    from . import solar_exchange
+
+    m, key = solar_exchange.local_market(s)
+    if key != "belt" or s.phase != "playing" or s.character.get("origin") != MAGNATE:
+        return None
+    t = state(m)
+    deal = t.get(ACQUISITION) if t else None
+    if not deal:
+        return None
+    site = next(x for x in m[mineral.KEY]["cfg"]["sites"] if x["id"] == deal["site"])
+    rec = m[mineral.KEY]["sites"][deal["site"]]
+    return {"name": site["label"], "capital": deal["price"] + deal["reserve"],
+            "operating_cash": ledger.balance(s.economic_ledger, VENTURE),
+            "holding": owner(site, rec) == VENTURE}
+
+
+def options(e):
+    offers = []
+    if quote := _player_quote(e):
+        _, p, _, private_cash = quote
+        offers.append({"title": f"Внести безвозвратно {private_cash} ₡ из личных средств: «{p['label']}»",
+                       "action": _command(quote)})
+    for action, site, _, _, _, price, _, reserve in _acquisition_quotes(e):
+        offers.append({"title": f"Выкупить «{site['label']}»: {price} ₡ за права и {reserve} ₡ в оборотку компании",
+                       "action": action})
+    return offers
 
 
 def route(e, action):
+    if action.startswith(ACQUIRE):
+        return _acquire(e, action)
     if not action.startswith(PREFIX):
         return None
     quote = _player_quote(e)
@@ -335,6 +439,26 @@ def public(s, m):
                        for p in t["cfg"]["prospects"] if p["id"] in t["program"]]}
 
 
+def _acquisition_audit(j, deal):
+    if not deal:
+        return VENTURE not in j["accounts"]
+    ref, price, dues = (deal[k] for k in ("ref", "price", "dues"))
+    amounts = (price + deal["reserve"], dues, price - dues)
+    for (suffix, payer, payee), amount in zip((
+            (":capital", WALLET, VENTURE), (":dues", VENTURE, FUND),
+            (":seller", VENTURE, deal["seller"])), amounts):
+        row = j["entries"].get(ref + suffix)
+        if not amount:
+            if row:
+                return False
+            continue
+        if (amount < 0 or not row or row["reference"] != ref or row["payer"] != payer
+                or row["payee"] != payee or row["amount"] != amount or row["minute"] != deal["minute"]
+                or row["payer_external"] != (payer == WALLET) or row.get("payee_external") or row["imported"]):
+            return False
+    return j["accounts"].get(VENTURE, {}).get("opening") == 0
+
+
 def check(s, m):
     t = state(m)
     if not t:
@@ -358,6 +482,7 @@ def check(s, m):
         **civic.check(s, m, t, FUND),
         "ceres_public_budget": t["arrears"] >= 0
         and ledger.balance(j, FUND) == t["cfg"]["opening"] + t["royalties"] + t["fees"] - t["services"] - t["survey_spend"] - t.get(civic.KEY, {}).get("paid", 0),
+        "ceres_private_title_funding": _acquisition_audit(j, t.get(ACQUISITION)),
         "ceres_survey_sources": all(survey_matches(p) for p in t["cfg"]["prospects"] if p["id"] in t["program"]),
         "ceres_prospect_titles": all(
             (r["status"] == "operating") == (sid in by_id)
