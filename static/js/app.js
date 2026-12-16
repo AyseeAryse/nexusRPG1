@@ -2020,19 +2020,24 @@ async function renderWorldPanel(container) {
                     const terms = budget.cofund;
                     line('Разведка «' + terms.name + '»: казна выделяет ' + terms.public_share + ' ₡, не хватает ' + terms.gap + ' ₡.');
                     line('Взнос безвозвратный. Не даёт права на участок и не гарантирует добычу.');
-                    for (const offer of data.ceres_offers || []) {
-                        const button = document.createElement('button');
-                        button.type = 'button';
-                        button.className = 'world-action';
-                        button.textContent = offer.title;
-                        button.onclick = () => sendAction(offer.action, offer.title);
-                        card.append(button);
-                    }
                 }
                 for (const project of budget.program) {
                     line(project.name + ': ' + statuses[project.status] +
                          (project.patron_share ? ' · частный взнос ' + project.patron_share + ' ₡' : ''));
                 }
+            }
+            if (data.ceres_investment) {
+                const company = data.ceres_investment;
+                line('Твоя проектная компания · «' + company.name + '» · ' + (company.holding ? 'концессия у компании' : 'права переданы'));
+                line('Личный вклад: ' + company.capital + ' ₡ · в кассе компании: ' + company.operating_cash + ' ₡. Это не личный кошелёк.');
+            }
+            for (const offer of data.ceres_offers || []) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
             }
             if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
             for (const ship of trade.in_transit || []) {

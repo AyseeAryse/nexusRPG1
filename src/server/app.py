@@ -803,6 +803,7 @@ def api_world():
         "restart_petitions": restart_council.options(engine),
         "garden_proposals": garden_docket.options(engine),
         "ceres_offers": ceres_treasury.options(engine),
+        "ceres_investment": ceres_treasury.investment(engine.state),
         "price_scale": economic_scale.view(engine.state),
         "public_accounts_available": public_accounts.available(engine.state),
         "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
