@@ -9,7 +9,7 @@ from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
 from src.world.location import merge_location, planet_arrival
-from src.systems import civic_shift, economic_scale, public_accounts
+from src.systems import civic_shift, civil_role, economic_scale, public_accounts
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
@@ -509,6 +509,8 @@ def api_shop_sell():
     if inv_index < 0 or inv_index >= len(engine.state.inventory):
         return jsonify({"error": "Предмет не найден в инвентаре"}), 404
     item = engine.state.inventory[inv_index]
+    if civil_role.personal_document(item):
+        return jsonify({"error": civil_role.CUSTODY_MESSAGE}), 400
     if item.get("id") in solar_exchange.MANAGED_ITEMS or economic_scale.no_buyback(engine.state,item.get("id")):
         return jsonify({"error": "Товары из распределительного резерва не выкупают обратно."}), 400
     # Find base price
@@ -791,7 +793,7 @@ def api_world():
     """Get current world state — news, rumors, economy."""
     street = engine._city_view() or {}
     return jsonify({
-        "district_news": (street.get("incident") or {}).get("receipts", []),
+        "district_news": [*ghetto.public_feed(engine.state, engine._campaign_minute()), *(street.get("incident") or {}).get("receipts", [])],
         "supply_news": supply.feed(engine.state),
         "filter_news": lunar_filters.feed(engine.state),
         "cargo_news": market_network.feed(engine.state),

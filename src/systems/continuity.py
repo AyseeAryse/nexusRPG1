@@ -6,7 +6,7 @@ Save compact career facts separately from the narrator's conversation window.
 
 from src.content.work_cases import CASES
 
-from . import households, supply
+from . import civil_role, households, supply
 
 DAY = 1440
 GRACE = 5
@@ -145,6 +145,9 @@ def scene(state, zone, here, present, rows, now, day, prefix):
         return out
     public = mem.get("regions", {}).get(zone["planet"], {})
     out["report"] = public.get("news", "")
+    if civil_role.supervised_child(state):
+        out["advice"].append(civil_role.WORK_MESSAGE)
+        return out
     if not here:
         out["advice"].append(
             "Зайди на предприятие и познакомься с сотрудником. Договор добровольный."
@@ -257,6 +260,8 @@ def scene(state, zone, here, present, rows, now, day, prefix):
 
 
 def act(state, zone, day, rows, option, add_xp):
+    if civil_role.supervised_child(state) and option["op"] in {"hire", "shift", "queue", "premium", "reconcile"}:
+        return None
     mem = state.citylife
     job = mem.get("career")
     op, name = option["op"], option["who"]

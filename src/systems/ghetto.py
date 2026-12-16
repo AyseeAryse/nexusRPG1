@@ -68,6 +68,27 @@ def active(s):
     return bool(s.ghetto and s.ghetto["stage"] != "handoff")
 
 
+def public_feed(s, now):
+    """Publish the settled service result, not any child's household or names."""
+    run = s.ghetto
+    settled = run.get("settled_minute") if run else None
+    if (not run or run["stage"] != "handoff" or not run.get("outcome")
+            or type(settled) is not int or not 0 <= now - settled < 5 * corridor.DAY
+            or not all(s.current_location.get(k) == corridor.BASE[k]
+                       for k in ("planet", "city", "district"))):
+        return []
+    service = {
+        "neighbors": "Общий ночлег в прачечной оставили на одну ночь",
+        "deal": "Прачечная закрыта. У кухни принято разовое размещение по отдельной очереди",
+        "timeout": "Прачечная закрыта. У кухни согласовано временное размещение",
+    }[run["outcome"]]
+    count = run["public_beds"]
+    return [{"id": "ghetto:shelter:opening", "kind": "civic",
+             "source": "Районная доска · Ночлег",
+             "text": (f"Итог ночного решения (не текущая доступность). {service}. "
+                      f"Мест по итогам ночного решения: {count}.")}]
+
+
 def start(s, name, now):
     s.phase = "playing"
     s.character.update(name=name, age=12, origin=ORIGIN_ID,
@@ -105,7 +126,7 @@ def settle(s, key, at):
         return
     outcome = OUTCOMES[key]
     stage = "handoff" if run["stage"]=="handoff" else "settled"
-    run.update(outcome=key, stage=stage, public_beds=outcome["beds"],
+    run.update(outcome=key, stage=stage, public_beds=outcome["beds"], settled_minute=at,
                haru_rin=outcome["coop"])
     s.relationships["npc:haru:rin"] = {"people":["haru","rin"], "kind":outcome["coop"],
                                        "known_effect":outcome["tie"]}
