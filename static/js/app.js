@@ -2061,6 +2061,23 @@ function addPublicAccounts(container) {
                 for (const row of book.separate_facts) add(card, 'p', row.label + ': ' + row.amount + ' ' + row.unit);
                 body.append(card);
             }
+            if (report.concessions?.length) {
+                const register = document.createElement('section');
+                register.className = 'world-market';
+                add(register, 'strong', 'Реестр промышленных концессий');
+                add(register, 'p', 'Цена переоформления не является оценкой запасов или капиталом Цереры.');
+                for (const row of report.concessions) {
+                    add(register, 'p', row.name + ' · ' + row.status + ' · запас на участке: ' + row.remaining_lots + ' партий.');
+                    if (row.evidence === 'unreconciled') add(register, 'p', 'Право не сходится с журналом. Цена не опубликована.');
+                    if (row.evidence === 'historical_unknown') add(register, 'p', 'Историческая стоимость не подтверждена.');
+                    if (row.initial_basis) add(register, 'p', row.initial_basis === 'permit'
+                        ? 'Первоначальный допуск оплачен.' : 'Ввод разведанного участка оплачен.');
+                    const deal = row.last_transfer;
+                    if (deal) add(register, 'p', 'Переоформление, день ' + deal.day + ': ' + cash(deal.price)
+                        + ' · просрочка закрыта.');
+                }
+                body.append(register);
+            }
         } catch {
             body.textContent = 'Выписка недоступна. Сверни и открой снова.';
         } finally {

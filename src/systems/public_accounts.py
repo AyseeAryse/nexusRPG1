@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from . import ceres_treasury, charter_budget, lunar_filters, market_network, mineral_market, polar_procurement, regional_work
+from . import ceres_title, ceres_treasury, charter_budget, lunar_filters, market_network, mineral_market, polar_procurement, regional_work
 
 DAY = 1440
 WINDOW = 30
@@ -120,6 +120,7 @@ def view(s, now):
     if not scopes:
         return {"place": loc.get("city"), "window_days": WINDOW, "books": []}
     j = s.economic_ledger
+    titles = ceres_title.Register(s.solar_exchange) if any(x[0] == "industrial_charter" for x in scopes) else None
     group_for = {}
     for name, _, accounts, _ in scopes:
         for key, _ in accounts:
@@ -130,6 +131,8 @@ def view(s, now):
     sums = {name: {"in": defaultdict(int), "out": defaultdict(int),
                    "last_in": 0, "last_out": 0, "internal": 0} for name, _, _, _ in scopes}
     for key, row in j["entries"].items():
+        if titles is not None:
+            titles.include(key, row)
         payer = None if row.get("payer_external") else group_for.get(row["payer"])
         payee = None if row.get("payee_external") else group_for.get(row["payee"])
         if not (payer or payee):
@@ -172,7 +175,10 @@ def view(s, now):
             "payment_types": [_fact(label, fact["out"][key]) for key, label in SPENDS.items() if fact["out"].get(key)],
             "accounts": rows, "separate_facts": facts,
         })
-    return {"place": loc.get("city"), "window_days": WINDOW, "books": books}
+    report = {"place": loc.get("city"), "window_days": WINDOW, "books": books}
+    if titles is not None:
+        report["concessions"] = titles.rows()
+    return report
 
 
 def route(e, action):
@@ -181,11 +187,17 @@ def route(e, action):
     if action.lower().rstrip(".!?") not in ("публичные бюджеты", "читать публичные бюджеты",
                                             "читаю публичные бюджеты"):
         return None
-    rows = view(e.state, e._campaign_minute())["books"]
+    report = view(e.state, e._campaign_minute())
+    rows = report["books"]
     lines = ["Это отдельные программы, не капитал всего региона."] if rows else []
     for b in rows:
         label = "сверено" if b["balanced"] else "остаток расходится с проводками"
         lines.append(f"{b['title']}: {b['opening']} ₡ на старте, получено {b['received']} ₡, "
                      f"оплачено {b['paid']} ₡, остаток {b['cash']} ₡ ({label}).")
+    for r in report.get("concessions", []):
+        deal = r["last_transfer"]
+        if deal:
+            lines.append(f"Концессия «{r['name']}»: последнее переоформление за {deal['price']} ₡, "
+                         "просрочка закрыта. Это цена сделки, не оценка руды.")
     return {"narrative": "\n".join(lines) if lines else "Здесь публичная выписка не опубликована.",
             "game_state": e._get_client_state()}

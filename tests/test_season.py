@@ -5,9 +5,11 @@ from src.systems import season, corridor
 from tests.test_corridor import game, play, reload, NEXT, begin
 
 
-def start(game, role="home", mode="season450"):
+def start(game, role="home", mode="season450", *, campaign_id=None):
     api, client, _, _ = game
     client.post("/api/character/create", json={"origin": "ORIGIN_EARTH_SLUMS"})
+    if campaign_id is not None:
+        api.engine.state.id = campaign_id
     initial = api.engine.state.character["credits"]
     response = client.post(
         "/api/game/start", json={"name": "Рэй", "episode": mode + "/" + role}
