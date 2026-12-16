@@ -1131,6 +1131,8 @@ class GameEngine:
         options = freight_watch.options(self)
         if options:
             parts.append("Порт: доступна оплачиваемая сверка уже принятого груза. Это не право распоряжаться рейсом или грузом.")
+            if any(row["action"].startswith(freight_watch.PRACTICUM_PREFIX) for row in options):
+                parts.append("Практикант сверяет телеметрию под надзором. Только штатный наставник подписывает ведомость.")
             parts.extend(row["title"] for row in options)
         cargo_news = market_network.feed(self.state)
         if cargo_news:
