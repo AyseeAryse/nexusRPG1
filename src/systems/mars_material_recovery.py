@@ -1,6 +1,6 @@
 """Paid recovery from the rejected half of used White Garden modules."""
 
-from . import economic_ledger as ledger
+from . import economic_ledger as ledger, mars_preventive_service as preventive
 
 KEY = "mars_material_recovery"
 SHOP = "Mars:white_garden_metallurgy_receipts"
@@ -76,7 +76,7 @@ def check(s, m):
         return {}
     spec, t = m["cfg"][KEY], m["totals"]
     rejects = t.get("retained_mars_rejects", 0)
-    used = t.get("used_mars_parts", 0)
+    used = m.get(preventive.KEY, {}).get("retired", t.get("used_mars_parts", 0))
     return {
         "mars_rejected_cores": rejects == (used + 1) // 2
         and state["rejects"] == rejects - state["started"] * spec["rejects_per_part"] >= 0,

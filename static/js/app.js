@@ -1962,6 +1962,13 @@ async function renderWorldPanel(container) {
                     line('Партия на испытаниях до дня ' + materials.inspection_day + '. На складе её ещё нет.');
                 }
             }
+            if (trade.mars_preventive_service) {
+                const service = trade.mars_preventive_service;
+                line('Белый Сад · урожаи на повторно калиброванном узле: ' + service.reused + '.');
+                if (Number.isInteger(service.next_cycle)) {
+                    line('Установленный узел допущен к циклу дня ' + service.next_cycle + '; урожай ещё не подтверждён.');
+                }
+            }
             for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || []), ...(data.garden_proposals || [])]) {
                 const button = document.createElement('button');
                 button.type = 'button';
