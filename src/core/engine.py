@@ -27,7 +27,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems import ceres_treasury, economic_scale, mineral_market
-from src.systems import district_incidents, lunar_filters, freight_watch, restart_council, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import district_incidents, lunar_filters, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -580,6 +580,9 @@ class GameEngine:
         petition = restart_council.route(self, action.strip())
         if petition is not None:
             return {"immediate":petition}
+        docket = garden_docket.route(self, action.strip())
+        if docket is not None:
+            return {"immediate": docket}
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print

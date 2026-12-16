@@ -1937,7 +1937,13 @@ async function renderWorldPanel(container) {
                 card.append(row);
             };
             line(trade.role_note);
-            for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || [])]) {
+            if (trade.garden_docket) {
+                const docket = trade.garden_docket;
+                line('Закупки Белого Сада · ' + docket.reason);
+                if (docket.review) line(docket.review);
+                if (Number.isInteger(docket.deadline)) line('Предложения принимают до дня ' + docket.deadline + '.');
+            }
+            for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || []), ...(data.garden_proposals || [])]) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'world-action';
