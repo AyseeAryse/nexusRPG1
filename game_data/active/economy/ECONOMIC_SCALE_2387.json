@@ -59,6 +59,7 @@
   },
   "solar": {
     "freight_dividend": {"rate": 25, "port_cap": 288, "basis": "Соглашение Марса и Цереры о доле из оплаченного обслуживания принятого груза; ремонт, вахта и оборотный резерв первичны."},
+    "restart_compact": {"reserve_meals": 12, "reserve_below_ore": 45, "lots": 2, "repay_pct": 25, "basis": "Договор взаимного перезапуска Белого Сада и Цереры: физический резерв продовольствия, аварийная партия деталей и аванс в счёт последующих реально принятых поставок."},
     "freight_watch": {"min_skill": 3, "window_days": 3, "minutes": 45},
     "freight_tender": {
       "premium_per_lot": {"mars_to_belt_food": 72, "belt_to_mars_parts": 180, "mars_to_belt_reclaim": 36},
