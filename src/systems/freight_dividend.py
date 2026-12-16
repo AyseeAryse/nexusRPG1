@@ -46,7 +46,7 @@ def protected_cash(m):
     minerals = m.get(mineral_market.KEY, {}).get("cfg", {})
     ore = minerals.get("stock_target", 0) * minerals.get("max_unit_bid", 0)
     liquidity_floor = minerals.get("workshop_cash_reserve", 0)
-    premium = cfg["freight_tender"]["premium_per_lot"]
+    premium = cfg.get("freight_tender", {}).get("premium_per_lot", {})
     imports = sum(l["freight"] + l["limit"] * (l["unit_price"] + premium.get(l["id"], 0))
                   for l in cfg["lanes"] if l["to"] == "belt")
     return maintenance + max(liquidity_floor, work + imports + ore)

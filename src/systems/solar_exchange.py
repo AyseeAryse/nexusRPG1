@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -92,6 +92,7 @@ def install(state, spec, routes, zones, day):
     watch.install(s=state, m=m)
     dividend.install(state, m)
     mars_rations.install(state, m)
+    restart.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -181,8 +182,12 @@ def accept(s, m, day):
         else:
             m["stock"][dest] += row["qty"]
         amount(m, f"received_{dest}", row["qty"])
-        watch.open_offer(s, m, row)
-        dividend.register(s, m, row)
+        if row.get("restart"):
+            restart.accept(s, m, row, moment(row["due"]))
+        else:
+            watch.open_offer(s, m, row)
+            dividend.register(s, m, row)
+            restart.collect(s, m, row, moment(row["due"]))
         arrived.append(row)
     m["orders"] = transit
     return arrived
@@ -216,11 +221,18 @@ def production(s, m, day):
     amount(m, "made_mars_food", crop)
     for key in ("mars", "belt"):
         rations = p[f"{key}_local_food"]
-        ate = min(rations, stock[f"{key}_food"])
+        ate = min(rations, stock[f"{key}_food"] if key == "mars" else restart.unreserved_food(m))
+        if key == "belt":
+            viable_ore = stock["belt_ore"] + m.get(minerals.KEY, {}).get("ore",0)
+            restart.proposal(s, m, p["mars_crop_operating_cost"] * 2, viable_ore,
+                             dividend.protected_cash(m), day)
+            ate += restart.meals(m, ate)
         stock[f"{key}_food"] -= ate
         m[f"{key}_unfed"] = rations - ate
         amount(m, f"eaten_{key}_food", ate)
         amount(m, f"unfed_{key}", rations - ate)
+        if key == "belt":
+            restart.reserve(m, m["belt_unfed"])
         if key == "mars":
             ration_receipt = mars_rations.consume(s, m, ate, prior_ration_budget, accounts["mars"], moment(day), day)
     # Enough actual meals for the booked shop crew. Workshop reclaims returned
@@ -269,7 +281,9 @@ def open_day(s, day):
     report = None
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
+        reserve_used = m.get(restart.KEY, {}).get("used", 0)
         crop, parts, ration_receipt = production(s, m, day)
+        reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
         treasury.cycle(s, m, day, moment(day))
         minerals.purchase(s, m, day, moment(day))
         elapsed = day - m["epoch"]
@@ -318,10 +332,21 @@ def open_day(s, day):
                 cap[route] -= order["qty"]
                 m["wear"][route] += order["qty"]
                 sent.append(order)
+            if route == tender.ROUTE:
+                relief = restart.dispatch(s, m, cap[tender.ROUTE], day, moment(day),
+                                          minerals.mark_up(m), dividend.protected_cash(m))
+                if relief:
+                    amount(m, "sent_belt_parts", relief["qty"])
+                    cap[tender.ROUTE] -= relief["qty"]
+                    m["wear"][tender.ROUTE] += relief["qty"]
+                    m["orders"].append(relief)
+                    sent.append(relief)
         report = {"day":day, "closed":sorted(blocked), "available_after_dispatch":cap,
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if reserve_used:
+            report["restart_meals"] = reserve_used
         if ration_receipt is not None:
             report["mars_rations"] = ration_receipt
         dividends = dividend.distribute(s, m, moment(day))
@@ -341,7 +366,9 @@ def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
     if row.get("premium"):
         result["freight_premium"] = row["premium"]
-    if row["cargo"] == "parts" and "value" in row:
+    if row.get("restart"):
+        result["restart"] = True
+    elif row["cargo"] == "parts" and "value" in row:
         result["unit_price"] = row.get("unit_price", row["value"] // row["qty"])
     return result
 
@@ -421,6 +448,8 @@ def feed(s):
             lines.append(f"Конкурс за окно Марс ↔ Церера: заявлено {contest['requested']} партий, "
                          f"погружено {contest['loaded']}, не прошли отбор {contest['deferred']}. "
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
+        if key == "belt" and report.get("restart_meals"):
+            lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
         port_share = report.get("freight_dividend", {}).get(key, {})
         if port_share.get("paid"):
             lines.append(f"В фонд дополнительных смен порта поступило {port_share['paid']} ₡ с принятого фрахта.")
@@ -432,7 +461,8 @@ def feed(s):
                     continue
                 city = label(m, shipment["destination"] if status == "sent" else shipment["origin"])
                 progress = f"Отправлено: {city}" if status == "sent" else f"Принято из узла «{city}»"
-                lines.append(f"{progress} · {goods(shipment['cargo'])}: {shipment['qty']}.")
+                lines.append(f"{progress} · {goods(shipment['cargo'])}: {shipment['qty']}."
+                             + (" Договор перезапуска теплиц с оборотным авансом." if shipment.get("restart") else ""))
         if key in ("mars","belt") and f"{key}_unfed" in report:
             missing = report[f"{key}_unfed"]
             if missing:
@@ -567,14 +597,15 @@ def check(s):
         "solar_freight_tender": all(
             contest["requested"] == contest["loaded"] + contest["deferred"]
             and contest["deferred"] > 0
-            and contest["loaded"] == sum(row["qty"] for row in report["sent"] if row["route"] == contest["route"])
+            and contest["loaded"] == sum(row["qty"] for row in report["sent"] if row["route"] == contest["route"] and not row.get("restart"))
             and contest["premium"] == sum(row.get("freight_premium", 0) for row in report["sent"]
-                                          if row["route"] == contest["route"])
+                                          if row["route"] == contest["route"] and not row.get("restart"))
             for report in m["reports"] if (contest := report.get("freight_tender"))
         ),
         **watch.check(s, m),
         **dividend.check(s, m),
         **mars_rations.check(s, m),
+        **restart.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
@@ -602,7 +633,8 @@ def price(m, key):
 
 
 def retail_food(m, key):
-    return econ.retail_count(m["stock"][f"{key}_food"],m.get("loose_packs",{}).get(key,0),
+    stock = restart.unreserved_food(m) if key == "belt" else m["stock"][f"{key}_food"]
+    return econ.retail_count(stock,m.get("loose_packs",{}).get(key,0),
                              econ.size(m["cfg"].get("retail",{})))
 
 
