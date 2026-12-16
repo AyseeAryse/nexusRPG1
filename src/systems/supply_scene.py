@@ -1,7 +1,8 @@
 """Optional GM framing, separated from the verified record of the shipment."""
 
-import json
 import re
+
+from src.ai.scene_tone import choose
 
 from . import district_incidents, lunar_filters, supply
 
@@ -51,21 +52,7 @@ def framing_prompt(e, result):
 
 
 def framing(e, result):
-    if getattr(e.ai, "_connected", False) is not True:
-        return FRAMING["plain"]
-    try:
-        raw = e.ai.generate(
-            system_prompt=framing_prompt(e, result),
-            messages=[{"role": "user", "content": "Выбери интонацию сцены."}],
-            max_tokens=22, temperature=0.2, timeout=8,
-        )
-        answer = json.loads(raw)
-        if (isinstance(answer, dict) and set(answer) == {"angle"}
-                and isinstance(answer["angle"], str) and answer["angle"] in FRAMING):
-            return FRAMING[answer["angle"]]
-    except (ValueError, TypeError, TimeoutError, ConnectionError):
-        pass
-    return FRAMING["plain"]
+    return choose(e.ai, framing_prompt(e, result), FRAMING)
 
 
 def read(e, requested):

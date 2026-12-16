@@ -190,7 +190,16 @@ def prompt(s):
         return []
     rows = [SOURCE + " · подтверждено. " + v["text"]]
     if v["reports"]:
-        rows.append(v["reports"][-1]["text"])
+        latest = v["reports"][-1]
+        rows.append(latest["text"])
+        if not latest["received"]:
+            last_arrival = next((r for r in reversed(v["reports"][:-1]) if r["received"]), None)
+            if last_arrival is not None:
+                age = latest["day"] - last_arrival["day"]
+                rows.append(
+                    f"История, не новая поставка: за {age} сут. до текущей сводки. "
+                    f"Из земного рейса зачислено в резерв: {last_arrival['received']}."
+                )
     if v.get("additional_charter_funding"):
         rows.append("Просрочка сама не отключает жизнеобеспечение. Не трактуй обещание денег как оплату; "
                     "погашение взноса не означает, что детали уже поступили или ремонт выполнен.")
