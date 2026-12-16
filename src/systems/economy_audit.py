@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, regional_work, solar_exchange
+from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, lunar_filters, market_network, opening_flight, polar_procurement, ration_finance, regional_work, solar_exchange
 
 
 def inspect(state):
@@ -56,6 +56,7 @@ def inspect(state):
             and m["initial_cores"] == m["cores"] + m["produced"])
         accuracy["capacity"] = all(0 <= row["filter_points"] + row["food_points"] <= row["capacity"]
                                    for row in m["reports"])
+    accuracy.update(opening_flight.audit(state))
     accuracy.update(regional_work.check(state))
     accuracy.update(solar_exchange.check(state))
     return {"covered": bool(accuracy), "balanced": bool(accuracy) and all(accuracy.values()),
