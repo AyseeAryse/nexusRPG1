@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -91,6 +91,7 @@ def install(state, spec, routes, zones, day):
         ledger.open_account(j, MC_SLOT_RESERVE, 0, "Надбавки за дефицит окон Марс–Церера после приёмки, только на обслуживание маршрута.")
     watch.install(s=state, m=m)
     dividend.install(state, m)
+    mars_rations.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -191,6 +192,8 @@ def production(s, m, day):
     p, stock = m["cfg"]["production"], m["stock"]
     j = s.economic_ledger
     accounts = m["cfg"]["operating_accounts"]
+    prior_ration_budget = mars_rations.affordable(s, m)
+    ration_receipt = None
     # Water and seed cycling belong to the aggregate managed hydroponic
     # capacity. Parts are real inputs; capacity doesn't spawn replacement parts.
     crop = min(p["mars_crop_lots"], max(0, p["mars_storage_limit"] + p["mars_local_food"] - stock["mars_food"]))
@@ -198,8 +201,12 @@ def production(s, m, day):
         crop = 0
     if crop:
         ref = f"solar:harvest:{day}"
-        ledger.transfer(j, ref, accounts["mars"], AGRO_OPERATIONS, p["mars_crop_operating_cost"],
-                        moment(day), "Оплачены работы и вода для фактического урожая", ref)
+        bill = p["mars_crop_operating_cost"]
+        purpose = "Оплачены работы и вода для фактического урожая"
+        if mars_rations.KEY in m:
+            bill -= mars_rations.wages(s, m, ref, accounts["mars"], moment(day))
+            purpose = "Оплачены вода и энергия для фактического урожая"
+        ledger.transfer(j, ref, accounts["mars"], AGRO_OPERATIONS, bill, moment(day), purpose, ref)
         stock["mars_parts"] -= 1
         amount(m, "used_mars_parts", 1)
         if m["totals"]["used_mars_parts"] % 2 == 0:
@@ -214,6 +221,8 @@ def production(s, m, day):
         m[f"{key}_unfed"] = rations - ate
         amount(m, f"eaten_{key}_food", ate)
         amount(m, f"unfed_{key}", rations - ate)
+        if key == "mars":
+            ration_receipt = mars_rations.consume(s, m, ate, prior_ration_budget, accounts["mars"], moment(day), day)
     # Enough actual meals for the booked shop crew. Workshop reclaims returned
     # tooling first, then uses its finite local mineral concession.
     parts = 0
@@ -241,7 +250,7 @@ def production(s, m, day):
         amount(m, "used_ore", new)
         stock["belt_parts"] += parts
         amount(m, "made_belt_parts", parts)
-    return crop, parts
+    return crop, parts, ration_receipt
 
 
 def open_day(s, day):
@@ -260,7 +269,7 @@ def open_day(s, day):
     report = None
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
-        crop, parts = production(s, m, day)
+        crop, parts, ration_receipt = production(s, m, day)
         treasury.cycle(s, m, day, moment(day))
         minerals.purchase(s, m, day, moment(day))
         elapsed = day - m["epoch"]
@@ -313,6 +322,8 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if ration_receipt is not None:
+            report["mars_rations"] = ration_receipt
         dividends = dividend.distribute(s, m, moment(day))
         if dividends:
             report["freight_dividend"] = dividends
@@ -428,6 +439,9 @@ def feed(s):
                 lines.append(f"В расчётном периоде не хватило партий пайков: {missing}.")
             if key == "mars":
                 lines.append(f"Теплицы выпустили партий: {report['crop']}.")
+                if (meal := report.get("mars_rations")) is not None:
+                    lines.append(f"Домохозяйства внесли {meal['paid']} ₡ за {meal['contributed']} партий; "
+                                 f"без доплаты выдано партий: {meal['waived']}.")
             else:
                 lines.append(f"Мастерские выпустили партий: {report['parts']}.")
         if lines:
@@ -560,6 +574,7 @@ def check(s):
         ),
         **watch.check(s, m),
         **dividend.check(s, m),
+        **mars_rations.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
