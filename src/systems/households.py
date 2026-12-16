@@ -81,14 +81,14 @@ def accounts(state, zone, n):
     return district(state, zone)["homes"][n]
 
 
-def register_job(state, npc, completed):
+def register_job(state, npc, completed, *, legacy_fee=True):
     if "resident" not in npc or "districts" not in state.citylife:
         return
     key, site, slot = npc["resident"].rsplit("-", 2)
     area = state.citylife["districts"][key]
     firm = area["firms"][int(site)]
     firm["jobs" if completed else "lost"] += 1
-    if completed:
+    if completed and legacy_fee:
         h = area["homes"][household_number(int(site), int(slot))]
         h["cash"] += 35
 

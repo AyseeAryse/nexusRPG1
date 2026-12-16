@@ -3,6 +3,10 @@ from . import economic_ledger as ledger, economic_scale, ration_finance
 
 KEY = "industrial_payroll"
 WALLET = "hero:wallet"
+ASSIGNMENT = "funded_industrial_assignment"
+COMPLETED = "industrial_assignment_completion"
+ASSIGN_PREFIX = "industrial:assignment:"
+ASSIGN_SUFFIX = ":assignment_escrow"
 
 
 def employer(s, zone, index):
@@ -50,6 +54,82 @@ def settle(s, minute):
                     recipient_wallet=s.character)
     del s.citylife[KEY]
     return True
+
+
+def reserve_assignment(s, g, amount, minute, deadline):
+    """The accepted quote is an obligation, even during a later cash squeeze."""
+    ref = f"{ASSIGN_PREFIX}{g['id']}:{minute}"
+    j = s.economic_ledger
+    if not can_pay(s, g, amount) or ref + ":hold" in j["entries"]:
+        return None
+    payer = ration_finance.account_for(g)
+    escrow = payer + ASSIGN_SUFFIX
+    ledger.open_account(j, escrow, 0, "Бронь оплаты принятой разовой работы подрядчика.")
+    ledger.transfer(j, ref + ":hold", payer, escrow, amount, minute,
+                    "Бронь оплаты разового наряда из оборотки подрядчика", ref)
+    g["budget"] = ledger.balance(j, payer)
+    return {"ref": ref, "escrow": escrow, "payer": payer, "amount": amount, "deadline": deadline}
+
+
+def refund_assignment(s, reservation):
+    """Return unearned wages at the deadline, before the next tender."""
+    ref, escrow, payer = (reservation[k] for k in ("ref", "escrow", "payer"))
+    j = s.economic_ledger
+    ledger.transfer(j, ref + ":expired", escrow, payer, reservation["amount"],
+                    reservation["deadline"], "Истёкший наряд: бронь возвращена подрядчику", ref)
+    g = next(g for g in s.orbit["groups"] if ration_finance.account_for(g) == payer)
+    g["budget"] = ledger.balance(j, payer)
+
+
+def settle_assignment(s, minute):
+    reservation = s.citylife.get(COMPLETED)
+    if not reservation:
+        return False
+    ref, escrow = reservation["ref"], reservation["escrow"]
+    ledger.transfer(s.economic_ledger, ref + ":paid", escrow, WALLET, reservation["amount"],
+                    minute, "Оплата принятого разового наряда", ref, recipient_wallet=s.character)
+    del s.citylife[COMPLETED]
+    return True
+
+
+def audit_assignments(s):
+    j = s.economic_ledger
+    accounts = j.get("accounts", {})
+    escrows = {key: 0 for key in accounts
+               if key.startswith("Tokyo:ration_contractor:") and key.endswith(ASSIGN_SUFFIX)}
+    pending = [r for r in ((s.citylife.get("task") or {}).get(ASSIGNMENT), s.citylife.get(COMPLETED)) if r]
+    rows = {key: row for key, row in j.get("entries", {}).items() if key.startswith(ASSIGN_PREFIX)}
+    if not (rows or pending or escrows):
+        return {}
+    holds = {row["reference"]: row for key, row in rows.items() if key.endswith(":hold")}
+    valid = bool(holds) and len(pending) <= 1
+    refs = {r["ref"]: r for r in pending}
+    matched = set()
+    for ref, hold in holds.items():
+        escrow, payer = hold["payee"], hold["payer"]
+        if (ref + ":hold" != hold["id"] or escrow not in escrows or escrow != payer + ASSIGN_SUFFIX
+                or ref != f"{ASSIGN_PREFIX}{payer.rsplit(':', 1)[-1]}:{hold['minute']}"
+                or hold["payer_external"] or hold.get("payee_external")):
+            valid = False
+            continue
+        paid, refund = rows.get(ref + ":paid"), rows.get(ref + ":expired")
+        r = refs.get(ref)
+        matched.add(ref + ":hold")
+        if sum(x is not None for x in (paid, refund, r)) != 1:
+            valid = False
+        elif r:
+            valid &= ((r["amount"], r["escrow"], r["payer"]) == (hold["amount"], escrow, payer)
+                      and r["deadline"] > hold["minute"])
+            escrows[escrow] += r["amount"]
+        else:
+            entry, key, target = (paid, ":paid", WALLET) if paid else (refund, ":expired", payer)
+            matched.add(ref + key)
+            valid &= (entry["payer"] == escrow and entry["payee"] == target
+                      and entry.get("payee_external", False) == bool(paid) and not entry["payer_external"]
+                      and entry["reference"] == ref and entry["amount"] == hold["amount"]
+                      and entry["minute"] > hold["minute"])
+    return {"industrial_assignments": (valid and matched == rows.keys() and refs.keys() <= holds.keys()
+                                       and all(accounts[k]["balance"] == amount for k, amount in escrows.items()))}
 
 
 def audit(s):
