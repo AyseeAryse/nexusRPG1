@@ -434,6 +434,7 @@ def act(state, catalog, creation, now, text, add_xp):
                 profile(state.character, creation),
                 option,
                 add_xp,
+                minute=now,
             )
     a = next((b for b in current["actions"] if b["label"] == text), None)
     if not a or (civil_role.supervised_child(state) and a["op"] in ("take", "team", "finish")):
