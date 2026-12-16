@@ -602,8 +602,11 @@ class GameEngine:
             action = option["title"]
             result = district_incidents.apply(
                 self.state, zone, area, option, continuity.record,
-                citylife.day_at(self._campaign_minute()),
+                citylife.day_at(self._campaign_minute()), minute=self._campaign_minute(),
             )
+            if result is None:
+                return {"immediate": {"error": "Смета изменилась; проверь текущие условия.",
+                                      "game_state": self._get_client_state()}}
             self.state.conversation_history.append({"role":"user", "content":action})
             return {"immediate": self._finish_timed_action(action, *result)}
 
