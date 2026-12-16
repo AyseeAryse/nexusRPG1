@@ -1,6 +1,6 @@
 """White Garden households spend part of wages on actually delivered rations."""
 
-from . import economic_ledger as ledger
+from . import economic_ledger as ledger, mars_preventive_service as preventive
 
 KEY = "mars_ration_coop"
 WAGES = "WhiteGarden:grower_household_wages"
@@ -59,8 +59,9 @@ def check(s, m):
         return {}
     life, terms = m[KEY], m["cfg"][KEY]
     j = s.economic_ledger
+    harvests = m["totals"].get("used_mars_parts", 0) + m.get(preventive.KEY, {}).get("reused", 0)
     return {"white_garden_wage_food": (
         0 <= life["lots"] <= m["totals"].get("eaten_mars_food", 0)
         and life["paid"] == life["lots"] * terms["co_pay"]
-        and life["wages"] == m["totals"].get("used_mars_parts", 0) * terms["net_wages"]
+        and life["wages"] == harvests * terms["net_wages"]
         and life["wages"] - life["paid"] == life["left_after_food"] == ledger.balance(j, WAGES))}

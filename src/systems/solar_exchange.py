@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
-from . import mars_material_recovery as materials, supply_situation
+from . import mars_material_recovery as materials, mars_preventive_service as preventive, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water
 
 KEY = "solar_exchange"
@@ -99,6 +99,7 @@ def install(state, spec, routes, zones, day):
     earth_spares.install(state, m)
     water.install(m)
     materials.install(state, m)
+    preventive.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -243,6 +244,20 @@ def accept(s, m, day):
     return arrived
 
 
+def retire_mars_part(m):
+    if preventive.KEY in m:
+        service = m[preventive.KEY]
+        service["retired"] += 1
+        index = service["retired"]
+    else:
+        index = m["totals"]["used_mars_parts"]
+    if index % 2 == 0:
+        m["stock"]["mars_scrap"] += 1
+        amount(m, "recovered_mars_scrap", 1)
+    else:
+        materials.scrap(m, amount)
+
+
 def production(s, m, day):
     p, stock = m["cfg"]["production"], m["stock"]
     j = s.economic_ledger
@@ -252,9 +267,10 @@ def production(s, m, day):
     # Water and seed cycling belong to the aggregate managed hydroponic
     # capacity. Parts are real inputs; capacity doesn't spawn replacement parts.
     crop = min(p["mars_crop_lots"], max(0, p["mars_storage_limit"] + p["mars_local_food"] - stock["mars_food"]))
-    if crop:
+    reuse = preventive.available(m, day)
+    if crop and not reuse:
         mars_reclaim.refurbish(s, m, day, moment(day), amount)
-    if not stock["mars_parts"] or ledger.balance(j, accounts["mars"]) < p["mars_crop_operating_cost"]:
+    if (not stock["mars_parts"] and not reuse) or ledger.balance(j, accounts["mars"]) < p["mars_crop_operating_cost"]:
         crop = 0
     if crop:
         ref = f"solar:harvest:{day}"
@@ -264,13 +280,13 @@ def production(s, m, day):
             bill -= mars_rations.wages(s, m, ref, accounts["mars"], moment(day))
             purpose = "Оплачены вода и энергия для фактического урожая"
         ledger.transfer(j, ref, accounts["mars"], AGRO_OPERATIONS, bill, moment(day), purpose, ref)
+    if preventive.close(m, day, bool(crop and reuse)):
+        retire_mars_part(m)
+    if crop and not reuse:
         stock["mars_parts"] -= 1
         amount(m, "used_mars_parts", 1)
-        if m["totals"]["used_mars_parts"] % 2 == 0:
-            stock["mars_scrap"] += 1
-            amount(m, "recovered_mars_scrap", 1)
-        else:
-            materials.scrap(m, amount)
+        if not preventive.book(s, m, day, moment(day)):
+            retire_mars_part(m)
     stock["mars_food"] += crop
     amount(m, "made_mars_food", crop)
     for key in ("mars", "belt"):
@@ -339,6 +355,7 @@ def open_day(s, day):
         lunar_crop = agroluna.cycle(s, m, day, moment(day), amount)
         prior_rebuilds = m["totals"].get("refurbished_mars_parts", 0)
         certified = materials.certify(m, day, amount)
+        maintenance_before = (m[preventive.KEY].copy() if preventive.KEY in m else {})
         crop, parts, ration_receipt = production(s, m, day)
         remanufacture = m["totals"].get("refurbished_mars_parts", 0) - prior_rebuilds
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
@@ -416,6 +433,11 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if maintenance_before:
+            actions = [key for key in ("paid", "reused", "expired")
+                       if maintenance_before[key] != m[preventive.KEY][key]]
+            if actions:
+                report[preventive.KEY] = actions
         if food_window is not None:
             report["ceres_food_window"] = supply_situation.capture(m, food_window, day, sent)
         # Ordinary shipments and local refurbishment go first.
@@ -552,6 +574,13 @@ def feed(s):
             lines.append(f"Белый Сад: из одного местного возвратного узла восстановлена оснастка теплиц; оплачено {rem} ₡.")
         if key == "mars" and report.get("mars_materials_certified"):
             lines.append("Белый Сад: испытания пройдены, один тепличный узел из списанных корпусов принят.")
+        if key == "mars" and (service_actions := report.get(preventive.KEY)):
+            labels = {
+                "paid": "Белый Сад оплатил проверку и калибровку установленного узла на следующий цикл.",
+                "reused": "Один новый урожай собран на уже установленном узле; после работы он списан.",
+                "expired": "Срок допуска истёк без урожая; узел списан, повторной оплаты нет.",
+            }
+            lines.extend(labels[x] for x in service_actions)
         if key == "mars" and report.get("mars_materials_started"):
             lines.append("Белый Сад: начата оплаченная переработка списанных корпусов; готового узла ещё нет.")
         if key == "belt" and report.get("restart_meals"):
@@ -662,6 +691,8 @@ def view(s):
                                  "paid": done * reclaim["cost"], "cores": m["stock"]["mars_scrap"]}
     if key == "mars" and (contract := materials.public(m)) is not None:
         data["material_recovery"] = contract
+    if key == "mars" and (service := preventive.public(m)) is not None:
+        data[preventive.KEY] = service
     sector = minerals.overview(m)
     if sector and key == "belt":
         data["minerals"] = sector
@@ -712,6 +743,11 @@ def prompt(s):
                     f"узлов после сертификации {contract['certified']}.")
         if contract["inspection_day"] is not None:
             data.append(f"Испытание партии в день {contract['inspection_day']}, узел пока не принят.")
+    if (service := v.get(preventive.KEY)):
+        data.append(f"Белый Сад: урожаи на повторно калиброванном узле — {service['reused']}. "
+                    "Калибровка не создаёт оснастку и не обещает урожай.")
+        if service["next_cycle"] is not None:
+            data.append(f"Установленный узел допущен только к циклу дня {service['next_cycle']}.")
     if "minerals" in v:
         x = v["minerals"]
         data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
@@ -787,6 +823,7 @@ def check(s):
         **watch.check(s, m),
         **dividend.check(s, m),
         **mars_rations.check(s, m),
+        **preventive.check(s, m),
         **restart.check(s, m),
         **agroluna.check(s, m),
         **mars_reclaim.check(s, m),

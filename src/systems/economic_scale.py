@@ -41,6 +41,8 @@ def install(s, spec):
                 blocked.append({"pilot": name, "requires": "earth_spares"})
         elif rules.get(name):
             enabled.append(name)
+    if environ.get("NEXUS_MARS_PREVENTIVE_SERVICE_PILOT") != "1":
+        profile.get("solar", {}).pop("mars_preventive_service", None)
     if integrated:
         # The engine loads saved rules, not a recomputation from current env.
         profile["preset"] = {"id": LIVING_PROFILE, "pilots": enabled, "blocked": blocked}
@@ -120,6 +122,10 @@ def shape(s, key, original):
             spec = deepcopy(values["mars_material_recovery"])
             spec["cost"] = operating(spec.pop("bill"))
             config["mars_material_recovery"] = spec
+        if values.get("mars_preventive_service"):
+            spec = deepcopy(values["mars_preventive_service"])
+            spec["cost"] = operating(spec.pop("bill"))
+            config["mars_preventive_service"] = spec
         agroluna.shape(config, deepcopy(values.get("agroluna")))
         earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         if values.get("mars_water_recovery"):
