@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -94,6 +94,7 @@ def install(state, spec, routes, zones, day):
     mars_rations.install(state, m)
     restart.install(state, m)
     agroluna.install(state, m)
+    mars_reclaim.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -123,6 +124,8 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     if src == "mars" and cargo == "food":
         # Protect next settlement's household ration before selling abroad.
         available = max(0, available - m["cfg"]["production"]["mars_local_food"])
+    if src == "mars" and cargo == "scrap":
+        available = mars_reclaim.exportable(m, available)
     if buyer == seller or buyer not in j["accounts"] or seller not in j["accounts"]:
         return None
     on_hand = (m["stock"].get(f"{dst}_{cargo}", 0) if dst != "earth" else s.orbit["stock"])
@@ -219,6 +222,8 @@ def production(s, m, day):
     # Water and seed cycling belong to the aggregate managed hydroponic
     # capacity. Parts are real inputs; capacity doesn't spawn replacement parts.
     crop = min(p["mars_crop_lots"], max(0, p["mars_storage_limit"] + p["mars_local_food"] - stock["mars_food"]))
+    if crop:
+        mars_reclaim.refurbish(s, m, day, moment(day), amount)
     if not stock["mars_parts"] or ledger.balance(j, accounts["mars"]) < p["mars_crop_operating_cost"]:
         crop = 0
     if crop:
@@ -300,7 +305,9 @@ def open_day(s, day):
         m["next_cycle"] += cfg["cycle_days"]
         reserve_used = m.get(restart.KEY, {}).get("used", 0)
         lunar_crop = agroluna.cycle(s, m, day, moment(day), amount)
+        prior_rebuilds = m["totals"].get("refurbished_mars_parts", 0)
         crop, parts, ration_receipt = production(s, m, day)
+        remanufacture = m["totals"].get("refurbished_mars_parts", 0) - prior_rebuilds
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
         treasury.cycle(s, m, day, moment(day))
         minerals.purchase(s, m, day, moment(day))
@@ -366,6 +373,8 @@ def open_day(s, day):
                   "crop":crop, "parts":parts}
         if lunar_crop is not None:
             report["agroluna"] = lunar_crop
+        if remanufacture:
+            report["mars_refurbish_paid"] = remanufacture * cfg[mars_reclaim.KEY]["cost"]
         if reserve_used:
             report["restart_meals"] = reserve_used
         if ration_receipt is not None:
@@ -477,6 +486,8 @@ def feed(s):
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
         if key == "moon" and (farm := report.get("agroluna")) is not None:
             lines.append(f"AgroLuna: собрано {farm['grown']} партий, выдано местным {farm['local']}, в местном резерве {farm['reserve']}.")
+        if key == "mars" and (rem := report.get("mars_refurbish_paid")):
+            lines.append(f"Белый Сад: из одного местного возвратного узла восстановлена оснастка теплиц; оплачено {rem} ₡.")
         if key == "belt" and report.get("restart_meals"):
             lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
         port_share = report.get("freight_dividend", {}).get(key, {})
@@ -555,6 +566,10 @@ def view(s):
             data["retail_packs"] = retail_food(m,key)
             data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
+    if key == "mars" and (reclaim := m["cfg"].get(mars_reclaim.KEY)):
+        done = m["totals"].get("refurbished_mars_parts", 0)
+        data["local_reclaim"] = {"restored": done, "cost_per_repair": reclaim["cost"],
+                                 "paid": done * reclaim["cost"], "cores": m["stock"]["mars_scrap"]}
     sector = minerals.overview(m)
     if sector and key == "belt":
         data["minerals"] = sector
@@ -585,6 +600,9 @@ def prompt(s):
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
+    if (reclaim := v.get("local_reclaim")) is not None:
+        data.append(f"Белый Сад: восстановлено оснасток из местных узлов {reclaim['restored']}; "
+                    f"всего оплачено {reclaim['paid']} ₡; пригодных к переработке узлов на складе {reclaim['cores']}.")
     if "minerals" in v:
         x = v["minerals"]
         data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
@@ -610,11 +628,11 @@ def check(s):
         "mars_food": opening["mars_food"] + g("made_mars_food",0) - g("eaten_mars_food",0) - g("sent_mars_food",0) - g("sold_mars_food",0),
         "belt_food": opening["belt_food"] + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
         "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sent_belt_farm_kits",0) - g("sold_belt_parts",0),
-        "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) - g("used_mars_parts",0),
+        "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) + g("refurbished_mars_parts",0) - g("used_mars_parts",0),
         "moon_parts": opening["moon_parts"] + g("received_moon_parts",0) - g("used_moon_parts",0),
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
         "belt_scrap": opening["belt_scrap"] + g("received_belt_scrap",0) - g("used_scrap",0),
-        "mars_scrap": opening["mars_scrap"] + g("recovered_mars_scrap",0) - g("sent_mars_scrap",0),
+        "mars_scrap": opening["mars_scrap"] + g("recovered_mars_scrap",0) - g("refurbished_mars_parts",0) - g("sent_mars_scrap",0),
         "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0),
     }
     for cargo, origins, destinations in (
@@ -655,6 +673,7 @@ def check(s):
         **mars_rations.check(s, m),
         **restart.check(s, m),
         **agroluna.check(s, m),
+        **mars_reclaim.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }

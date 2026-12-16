@@ -68,6 +68,7 @@
     },
     "operator_opening": {"mars": 128000, "belt": 161000},
     "plant_cycle": {"crew_shifts": 18, "water_and_power": 1040},
+    "mars_reclaim": {"bill": {"crew_shifts": 12, "calibration_and_heat": 950}, "cores_to_keep": 1, "basis": "Белый Сад: ремонтные мастерские из SOLAR_SETTLEMENTS_DRAFT. Платная диагностика, тепло и перенастройка одного местного возвратного узла для теплиц. Не производство из ничего и не расширение рудной базы."},
     "mars_ration_coop": {"co_pay": 30, "household_food_shifts": 9, "basis": "Общий кассовый фонд домохозяйств Белого Сада: только оплаченное тепличное время. Лимит за период: половина полной сменной ведомости может направляться на базовые местные пайки; при нехватке денег действует льгота без долга."},
     "smelting": {"crew_shifts": 3, "power": 320},
     "reclaim": {"crew_shifts": 2, "power": 140},

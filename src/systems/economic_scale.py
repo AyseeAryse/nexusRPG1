@@ -16,6 +16,8 @@ def install(s, spec):
         s.economic_scale = deepcopy(spec)
         if environ.get("NEXUS_AGROLUNA_PILOT") != "1":
             s.economic_scale.get("solar", {}).pop("agroluna", None)
+        if environ.get("NEXUS_MARS_RECLAIM_PILOT") != "1":
+            s.economic_scale.get("solar", {}).pop("mars_reclaim", None)
 
 
 def shape(s, key, original):
@@ -83,6 +85,10 @@ def shape(s, key, original):
             terms["net_wages"] = values["plant_cycle"]["crew_shifts"] * b["technician_shift"]
             terms["cycle_food_budget"] = terms.pop("household_food_shifts") * b["technician_shift"]
             config["mars_ration_coop"] = terms
+        if values.get("mars_reclaim"):
+            spec = deepcopy(values["mars_reclaim"])
+            spec["cost"] = operating(spec.pop("bill"))
+            config["mars_reclaim"] = spec
         agroluna.shape(config, deepcopy(values.get("agroluna")))
         config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
                                     belt_ore_work_cost=operating(values["smelting"]),
