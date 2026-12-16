@@ -128,3 +128,81 @@ def test_expiring_absent_player_does_not_hold_up_delivery(game):
     local(e, "farm")
     assert "error" in act(client, watch.PREFIX + ref)
     assert s.character["credits"] == cash and ledger.reconcile(j)
+
+
+def test_academy_and_pilot_share_one_budget_and_existing_cargo(game):
+    from src.systems import academic, citylife
+    from tests.test_academic import choose
+
+    api, client, s, part = get_order(game)
+    e, ref = api.engine, part["id"]
+    s.character.update(specialization="SPEC_STUDENT", age=22)
+    assert academic.start(s, e.streets, e.kb.get_file(citylife.FILE), e._campaign_minute())
+    step(e, 100)
+    local(e, "farm")
+    apprentice, pilot = watch.PRACTICUM_PREFIX + ref, watch.PREFIX + ref
+    # The opening's case is now late. An educational bio and a closed, failed
+    # hearing cannot make a permit; exercise the actual approved branch below.
+    assert "error" in act(client, apprentice)
+    assert "error" in act(client, pilot)
+    assert academic.start(s, e.streets, e.kb.get_file(citylife.FILE), e._campaign_minute())
+    for op in ("archive", "read", "return", "submit", "wait", "observatory"):
+        choose(game, op)
+    assert "error" in act(client, apprentice)
+    choose(game, "practical")
+    assert "error" in act(client, apprentice)
+    local(e, "farm")
+    assert f"60 ₡" in next(x["title"] for x in client.get("/api/world").get_json()["freight_watch"]
+                            if x["action"] == apprentice)
+    assert "Только штатный наставник" in e._build_system_prompt("Читаю объявления")
+    assert "error" in act(client, pilot)
+    s.character["age"] = 17
+    assert "error" in act(client, apprentice, streamed=True)
+    s.character["age"] = 22
+    qualify(s)  # a certified pilot can also have a completed practicum
+    j = s.economic_ledger
+    cash = s.character["credits"]
+    stock = deepcopy(s.solar_exchange["stock"])
+    held = ledger.balance(j, watch.RESERVE)
+    assert {apprentice, pilot} <= {x["action"] for x in watch.options(e)}
+    assert client.post("/api/save", json={"slot_name": "both-roles"}).get_json()["success"]
+
+    def reload_slot(slot):
+        assert client.post("/api/load", json={"slot_name": slot}).get_json()["success"]
+        return e.state
+
+    now = e._campaign_minute()
+    assert "Наставник подписал" in act(client, apprentice, streamed=True)["narrative"]
+    assert s.character["credits"] == cash + 60
+    pair = j["entries"][ref + ":watch-pay"], j["entries"][ref + ":watch-supervisor"]
+    assert [(x["payee"], x["amount"], x["minute"]) for x in pair] == [
+        (watch.WALLET, 60, now + 45), (part["handler"], 60, now + 45)]
+    assert s.solar_exchange["stock"] == stock
+    assert ledger.balance(j, watch.RESERVE) == held - 120 and ledger.reconcile(j)
+    assert client.post("/api/save", json={"slot_name": "practicum-completed"}).get_json()["success"]
+    s = reload_slot("practicum-completed")
+    assert "error" in act(client, pilot)
+    assert "error" in act(client, apprentice)
+    assert s.character["credits"] == cash + 60
+
+    s = reload_slot("both-roles")
+    assert "120 ₡" in act(client, pilot)["narrative"]
+    assert "error" in act(client, apprentice)
+    assert s.character["credits"] == cash + 120
+    assert ref + ":watch-supervisor" not in s.economic_ledger["entries"]
+
+    s = reload_slot("both-roles")
+    until = s.solar_exchange[watch.KEY][ref]["until"]
+    e._advance_time(until - e._campaign_minute() - 45)
+    assert "error" in act(client, apprentice) and "error" in act(client, pilot)
+    e._advance_time(45)
+    assert s.character["credits"] == cash
+    journal = s.economic_ledger
+    assert journal["entries"][ref + ":watch-fallback"]["amount"] == 120
+    assert journal["entries"][ref + ":watch-fallback"]["minute"] == until
+    assert ref + ":watch-supervisor" not in journal["entries"]
+    assert ref + ":watch-pay" not in journal["entries"] and ledger.reconcile(journal)
+    after_npc = deepcopy(journal)
+    assert "error" in act(client, apprentice, streamed=True)
+    assert "error" in act(client, pilot)
+    assert e._campaign_minute() == until and journal == after_npc
