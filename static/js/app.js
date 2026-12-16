@@ -1976,6 +1976,7 @@ async function renderWorldPanel(container) {
                     ? 'Паёк на трое суток: ' + ration + ' · доступно ' + trade.retail_packs + ' шт. · ' + trade.retail_district
                     : 'Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
                 line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
+                for (const fact of trade.food_window_lines || []) line(fact);
             }
             if (trade.minerals) {
                 const ore = trade.minerals;

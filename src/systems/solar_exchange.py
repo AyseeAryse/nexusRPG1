@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
-from . import mars_material_recovery as materials
+from . import mars_material_recovery as materials, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water
 
 KEY = "solar_exchange"
@@ -110,7 +110,7 @@ def amount(m, name, qty):
     m["totals"][name] = m["totals"].get(name, 0) + qty
 
 
-def shipment_quote(m, s, lane, capacity, premium=0):
+def shipment_quote(m, s, lane, capacity, premium=0, *, limits=None):
     src, dst, cargo = lane["from"], lane["to"], lane["cargo"]
     acct = m["cfg"]["operating_accounts"]
     j = s.economic_ledger
@@ -154,8 +154,12 @@ def shipment_quote(m, s, lane, capacity, premium=0):
         recovery = water.split(s, m, buyer, budget, invoice)
         if recovery:
             budget = max(0, budget) + recovery  # exactly one physical lot
-    qty = min(shortage, available, capacity * lane.get("lots_per_slot",1), lane["limit"],
-              max(0, (budget - lane["freight"]) // (unit_price + premium)))
+    slot_lots = capacity * lane.get("lots_per_slot", 1)
+    purchasable = max(0, (budget - lane["freight"]) // (unit_price + premium))
+    qty = min(shortage, available, slot_lots, lane["limit"], purchasable)
+    if limits is not None:
+        limits.update(available=available, slot_lots=slot_lots, purchasable=purchasable,
+                      shortage=shortage, underway=underway, possible=max(0, qty))
     if qty <= 0:
         return None
     return {"qty": qty, "shortage": shortage, "target": target, "unit_price": unit_price,
@@ -373,18 +377,25 @@ def open_day(s, day):
         contest = None
         handled = False
         docket_event = None
+        food_window = {} if m["belt_unfed"] else None
         for lane in cfg["lanes"]:
             route = lane["route"]
             if route == tender.ROUTE and cfg.get("freight_tender"):
                 if handled:
                     continue
                 handled = True
+                if food_window is not None:
+                    for competing in cfg["lanes"]:
+                        if competing["route"] == route and supply_situation.inbound_food(competing):
+                            shipment_quote(m, s, competing, cap[route], limits=food_window.setdefault(competing["from"], {}))
                 offers, contest = tender.clear(m, s, day, cap[route], shipment_quote, dispatch)
             elif lane["id"] == earth_spares.LANE:
                 single, docket_event = garden_docket.cycle(s, m, lane, day, cap[route],
                                                           route in blocked, shipment_quote, dispatch)
                 offers = [single] if single else []
             else:
+                if food_window is not None and supply_situation.inbound_food(lane):
+                    shipment_quote(m, s, lane, cap[route], limits=food_window.setdefault(lane["from"], {}))
                 single = dispatch(m, s, lane, day, cap[route])
                 offers = [single] if single else []
             for order in offers:
@@ -405,6 +416,8 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if food_window is not None:
+            report["ceres_food_window"] = supply_situation.capture(m, food_window, day, sent)
         # Ordinary shipments and local refurbishment go first.
         if materials.start(s, m, day, moment(day)):
             report["mars_materials_started"] = True
@@ -584,6 +597,8 @@ def feed(s):
             missing = report[f"{key}_unfed"]
             if missing:
                 lines.append(f"В расчётном периоде не хватило партий пайков: {missing}.")
+                if key == "belt" and "ceres_food_window" in report:
+                    lines.extend(supply_situation.lines(report["ceres_food_window"]))
             if key == "mars":
                 lines.append(f"Теплицы выпустили партий: {report['crop']}.")
                 if (meal := report.get("mars_rations")) is not None:
@@ -625,6 +640,12 @@ def view(s):
             data["retail_packs"] = retail_food(m,key)
             data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
+        if key == "belt" and data["shortage"]:
+            # Arrival-only reports don't replace the previous dispatch window.
+            window = next((r for r in reversed(m["reports"]) if "belt_unfed" in r), {})
+            if "ceres_food_window" in window:
+                data["food_window"] = window["ceres_food_window"]
+                data["food_window_lines"] = supply_situation.lines(data["food_window"])
     if earth_spares.KEY in m["cfg"]:
         if key == "mars":
             data["received_earth_spares"] = m["totals"].get("received_earth_spares", 0)
@@ -669,6 +690,7 @@ def prompt(s):
         data.append(rows[-1]["text"])
     if "food_stock" in v:
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
+    data.extend(line for line in v.get("food_window_lines", ()) if not rows or line not in rows[-1]["text"])
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
     if (docket := v.get("garden_docket")) is not None:
