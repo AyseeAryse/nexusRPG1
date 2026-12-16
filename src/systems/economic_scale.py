@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna
+from . import agroluna, earth_spares
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -18,6 +18,8 @@ def install(s, spec):
             s.economic_scale.get("solar", {}).pop("agroluna", None)
         if environ.get("NEXUS_MARS_RECLAIM_PILOT") != "1":
             s.economic_scale.get("solar", {}).pop("mars_reclaim", None)
+        if environ.get("NEXUS_EARTH_SPARES_PILOT") != "1":
+            s.economic_scale.get("solar", {}).pop("earth_spares", None)
 
 
 def shape(s, key, original):
@@ -90,6 +92,7 @@ def shape(s, key, original):
             spec["cost"] = operating(spec.pop("bill"))
             config["mars_reclaim"] = spec
         agroluna.shape(config, deepcopy(values.get("agroluna")))
+        earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
                                     belt_ore_work_cost=operating(values["smelting"]),
                                     belt_reclaim_work_cost=operating(values["reclaim"]))

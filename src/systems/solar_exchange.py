@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -95,6 +95,7 @@ def install(state, spec, routes, zones, day):
     restart.install(state, m)
     agroluna.install(state, m)
     mars_reclaim.install(state, m)
+    earth_spares.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -112,6 +113,11 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     j = s.economic_ledger
     if lane["id"] in ("moon_to_belt_food","belt_to_moon_farm_kits"):
         terms = agroluna.terms(s, m, lane)
+        if terms is None:
+            return None
+        source_store, available, buyer, seller, reserve = terms
+    elif lane["id"] == earth_spares.LANE:
+        terms = earth_spares.terms(m)
         if terms is None:
             return None
         source_store, available, buyer, seller, reserve = terms
@@ -135,7 +141,7 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     target = lane["safety"] + lane["cycle_demand"] * ((lane["days"] + m["cfg"]["cycle_days"] - 1) // m["cfg"]["cycle_days"])
     shortage = max(0, target - on_hand - underway)
     budget = ledger.balance(j, buyer) - reserve
-    unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo in ("parts","farm_kits") else 0)
+    unit_price = lane["unit_price"] + (minerals.mark_up(m) if src != "earth" and cargo in ("parts","farm_kits") else 0)
     match = (agroluna.cofinance(s, m, lane, unit_price + premium + lane["freight"], budget)
              if cargo == "farm_kits" and shortage > 0 and available > 0 and capacity > 0 else 0)
     budget += match
@@ -168,6 +174,8 @@ def dispatch(m, s, lane, day, capacity, premium=0):
                 "freight":freight, **({"premium":premium * qty} if premium else {}),
                 # Service costs are earned by local cooperative handlers, not a permanent money sink.
                 "handler":acct["belt"] if lane["route"] in ("ROUTE-MC", "ROUTE-LB") else acct["mars"]}
+    if lane["id"] == earth_spares.LANE:
+        shipment["earth_spares"] = True
     if q["nf31_match"]:
         agroluna.commit(s, m, shipment, ESCROW, q["nf31_match"], moment(day))
     factor = lane.get("lots_per_slot",1)
@@ -200,6 +208,8 @@ def accept(s, m, day):
         else:
             m["stock"][dest] += row["qty"]
         amount(m, f"received_{dest}", row["qty"])
+        if row.get("earth_spares"):
+            amount(m, "received_earth_spares", row["qty"])
         if row.get("restart"):
             restart.accept(s, m, row, moment(row["due"]))
         else:
@@ -394,6 +404,8 @@ def open_day(s, day):
 
 def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
+    if row.get("earth_spares"):
+        result["earth_spares"] = True
     if "slots" in row:
         result["slots"] = row["slots"]
     if row.get("nf31_match"):
@@ -503,6 +515,8 @@ def feed(s):
                 progress = f"Отправлено: {city}" if status == "sent" else f"Принято из узла «{city}»"
                 lines.append(f"{progress} · {goods(shipment['cargo'])}: {shipment['qty']}."
                              + (" Договор перезапуска теплиц с оборотным авансом." if shipment.get("restart") else ""))
+                if shipment.get("earth_spares"):
+                    lines.append("Это технически совместимые узлы из конечного земного резерва, не поставка Цереры.")
                 if match := shipment.get("nf31_match"):
                     if status == "sent":
                         lines.append(f"Из оборотной кассы Цереры зарезервировано {match} ₡ "
@@ -566,6 +580,11 @@ def view(s):
             data["retail_packs"] = retail_food(m,key)
             data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
+    if earth_spares.KEY in m["cfg"]:
+        if key == "mars":
+            data["received_earth_spares"] = m["totals"].get("received_earth_spares", 0)
+        elif key == "earth":
+            data["earth_spares_stock"] = m["stock"]["earth_parts"]
     if key == "mars" and (reclaim := m["cfg"].get(mars_reclaim.KEY)):
         done = m["totals"].get("refurbished_mars_parts", 0)
         data["local_reclaim"] = {"restored": done, "cost_per_repair": reclaim["cost"],
@@ -600,6 +619,10 @@ def prompt(s):
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
+    if "received_earth_spares" in v:
+        data.append(f"Белый Сад принял {v['received_earth_spares']} совместимых узлов из конечного земного резерва.")
+    if "earth_spares_stock" in v:
+        data.append(f"В земном резерве {v['earth_spares_stock']} совместимых тепличных узлов.")
     if (reclaim := v.get("local_reclaim")) is not None:
         data.append(f"Белый Сад: восстановлено оснасток из местных узлов {reclaim['restored']}; "
                     f"всего оплачено {reclaim['paid']} ₡; пригодных к переработке узлов на складе {reclaim['cores']}.")
@@ -638,7 +661,7 @@ def check(s):
     for cargo, origins, destinations in (
         ("food", ("mars", "moon"), ("belt", "earth")),
         ("farm_kits", ("belt",), ("moon",)),
-        ("parts", ("belt",), ("mars", "moon")),
+        ("parts", ("belt", "earth"), ("mars", "moon")),
         ("scrap", ("mars", "moon"), ("belt",)),
     ):
         needed = sum(g(f"sent_{key}_{cargo}",0) for key in origins) - sum(
@@ -674,6 +697,7 @@ def check(s):
         **restart.check(s, m),
         **agroluna.check(s, m),
         **mars_reclaim.check(s, m),
+        **earth_spares.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
