@@ -2,6 +2,8 @@
 
 from hashlib import blake2b
 
+from . import civil_role
+
 PREFIX = "Районная сводка · "
 RECOGNIZE = {
     "прочитать районную доску": "read",
@@ -106,7 +108,8 @@ def view(state, zone, area, here, present, now, bonus):
     # Background/training/profession contribute to these same established skill
     # checks, but neither a title nor a skill creates a work-site invitation.
     time_left_in_shift = 480 - (now - 480) % 480
-    if local_staff and supervisor and time_left_in_shift >= 55 and (
+    adult = not civil_role.supervised_child(state)
+    if adult and local_staff and supervisor and time_left_in_shift >= 55 and (
         on_staff or here[5] >= 2 or (here[4] and here[5] >= 1)
     ):
         option("work", "Разобрать часть очереди вместе со сменой", 55)
@@ -125,7 +128,7 @@ def view(state, zone, area, here, present, now, bonus):
         quote = polar_procurement.voluntary_quote(state)
         if quote and solar_exchange.repair_capacity(state, 1):
             notice["public"] += " Сейчас в смете не хватает средств даже на один плановый ремонт."
-            if connections and state.character["credits"] >= quote:
+            if adult and connections and state.character["credits"] >= quote:
                 # Bind the action to the amount displayed. A changed balance
                 # produces a different label and rejects an outdated click.
                 option("fund", f"Внести {quote} ₡ на ремонт без привилегий", 20,
@@ -151,6 +154,8 @@ def apply(state, zone, area, option, diary, day, *, minute=None):
     firm = area["firms"][record["site"]]
     name = zone["sites"][record["site"]]["name"]
     kind = option["kind"]
+    if kind in ("work", "fund") and civil_role.supervised_child(state):
+        return None
     if kind == "read":
         record["read"] = True
         text = f"На районной доске: «{name}», открыто заявок {firm['queue']}. Итог после расчёта."

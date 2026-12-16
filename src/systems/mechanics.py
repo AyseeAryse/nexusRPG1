@@ -10,6 +10,7 @@ import random
 import re
 from typing import Dict, List, Optional, Tuple
 from src.world.location import normalize_location
+from . import civil_role
 
 
 # ════════════════════════════════════════════════════════════
@@ -85,6 +86,8 @@ class ShopMechanics:
         if not target:
             return {"error": f"Предмет «{item_name}» не найден в инвентаре"}
 
+        if civil_role.personal_document(target):
+            return {"error": civil_role.CUSTODY_MESSAGE}
         from .solar_exchange import MANAGED_ITEMS
         if target.get("id") in MANAGED_ITEMS or target.get("id") in blocked_ids:
             return {"error": "Товары из распределительного резерва не выкупают обратно."}

@@ -1089,7 +1089,7 @@ class GameEngine:
         if self.state.ghetto and self.state.ghetto["outcome"]:
             chapter = self.state.ghetto
             parts.append("## УЖЕ СЛУЧИЛОСЬ В ИСТОРИИ ГЕРОЯ")
-            parts.append("Герою 12 лет. У него нет взрослых полномочий.")
+            parts.append("Герой начал историю в 12 лет. Личный талон не даёт права наниматься, подписывать за район или сбывать документы.")
             parts.extend(chapter["journal"][-4:])
             parts.append("Не отменяй эти факты задним числом. Продолжай обычную симуляцию района.")
 
@@ -1137,6 +1137,7 @@ class GameEngine:
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
+        parts.extend(r["source"] + " · " + r["text"] for r in ghetto.public_feed(self.state, self._campaign_minute()))
         parts.extend(lunar_filters.prompt(self.state))
         parts.extend(solar_exchange.prompt(self.state))
         if restart_council.options(self):

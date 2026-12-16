@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor, households, continuity, lifetimes, district_incidents
+from . import civil_role, corridor, households, continuity, lifetimes, district_incidents
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -349,6 +349,7 @@ def view(state, catalog, creation, now):
     i, j, site, r, tags, rank = here
     if (
         task
+        and not civil_role.supervised_child(state)
         and task["dest"] == full_address(loc, r)
         and now + task["duration"] <= task["deadline"]
     ):
@@ -392,7 +393,8 @@ def view(state, catalog, creation, now):
                 name,
             )
         elif (
-            not npc.get("grudge")
+            not civil_role.supervised_child(state)
+            and not npc.get("grudge")
             and not task
             and npc["given"] != day
             and memory.get("paid") != day
@@ -434,7 +436,7 @@ def act(state, catalog, creation, now, text, add_xp):
                 add_xp,
             )
     a = next((b for b in current["actions"] if b["label"] == text), None)
-    if not a:
+    if not a or (civil_role.supervised_child(state) and a["op"] in ("take", "team", "finish")):
         return None
     zone = catalog[tuple(loc[f] for f in GEO)]
     if a["op"] in ("support", "visit", "leave", "help", "fund", "introduce", "skip"):
