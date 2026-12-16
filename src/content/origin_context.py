@@ -49,6 +49,13 @@ HEIR = Lens("Наследник", "семейная драма, политиче
             "фамилия не даёт подпись, место в совете или деньги траста по умолчанию")
 
 
+MAGNATE_ORIGINS = ("ORIGIN_UNIQUE_MAGNATE", "ORIGIN_EARTH_TECH_MOGUL")
+
+
+def is_magnate(character):
+    return character.get("origin") in MAGNATE_ORIGINS
+
+
 def lenses(character):
     """An origin, formative year and current specialty can contribute independently."""
     if not isinstance(character, dict):
@@ -62,7 +69,7 @@ def lenses(character):
         selected.append(CHILD if isinstance(age, int) and 0 < age < 16 else STREET)
     elif origin in ("ORIGIN_EARTH_CORP_HEIR", "ORIGIN_EARTH_ELITE"):
         selected.append(HEIR)
-    elif origin == "ORIGIN_UNIQUE_MAGNATE":
+    elif is_magnate(character):
         selected.append(MAGNATE)
     if formative == "FY_GIFTED_PROGRAM":
         selected.append(STUDENT)

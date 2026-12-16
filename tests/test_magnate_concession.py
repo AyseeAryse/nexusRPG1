@@ -3,6 +3,7 @@ from copy import deepcopy
 
 import pytest
 
+from src.content import origin_context
 from src.systems import ceres_treasury as budget, economic_ledger as ledger, economic_scale as scale, economy_audit
 from src.systems import mineral_market as mineral, solar_exchange as trade
 from tests.test_ceres_title import titles
@@ -15,16 +16,16 @@ def offers(client):
     return [a for a in client.get("/api/world").get_json()["ceres_offers"] if a["action"].startswith(budget.ACQUIRE)]
 
 
-def prepare(game, monkeypatch):
+def prepare(game, monkeypatch, origin="ORIGIN_UNIQUE_MAGNATE"):
     clean_env(monkeypatch)
     monkeypatch.setenv(scale.PROFILE_ENV, scale.LIVING_PROFILE)
     api, client, model, paths = game
     api.engine = type(api.engine)(**{**paths, "economy_profile": True})
-    assert client.post("/api/character/create", json={"origin": budget.MAGNATE, "age": 30}).status_code == 200
+    assert client.post("/api/character/create", json={"origin": origin, "age": 30}).status_code == 200
     assert "game_state" in client.post("/api/game/start", json={"name": "Рэй"}).get_json()
     e = api.engine
     s = e.state
-    assert s.character["origin"] == budget.MAGNATE and s.character["credits"] >= 100_000
+    assert s.character["origin"] == origin and s.character["credits"] >= 100_000
     m = s.solar_exchange
     # Set known near-depletion opening for reproducible charter stress; no free material from title.
     m["opening"]["belt_ore"] = m["stock"]["belt_ore"] = 0
@@ -75,8 +76,10 @@ def test_wealth_alone_cannot_force_a_title_or_bypass_incumbents(game, monkeypatc
         assert budget.owner(site, rec) == (site["account"] if role == "cure" else budget.SPONSOR)
 
 
-def test_project_company_title_revenue_and_no_autonomous_second_purchase(game, monkeypatch):
-    api, client, e, s, m, v, t, site, rec = prepare(game, monkeypatch)
+@pytest.mark.parametrize("origin", origin_context.MAGNATE_ORIGINS)
+def test_project_company_title_revenue_and_no_autonomous_second_purchase(game, monkeypatch, origin):
+    api, client, e, s, m, v, t, site, rec = prepare(game, monkeypatch, origin)
+    assert origin_context.MAGNATE in origin_context.lenses(s.character)
     a = offers(client)[0]["action"]
     journal, stock, inventory = deepcopy((s.economic_ledger, v["sites"], s.inventory))
     day, wallet = m["last_day"], s.character["credits"]
@@ -108,6 +111,8 @@ def test_project_company_title_revenue_and_no_autonomous_second_purchase(game, m
     assert client.post("/api/save", json={"slot_name": "private-title"}).get_json()["success"]
     assert client.post("/api/load", json={"slot_name": "private-title"}).get_json()["success"]
     s = e.state
+    assert s.character["origin"] == origin
+    assert origin_context.MAGNATE in origin_context.lenses(s.character)
     assert client.post("/api/action", json={"action": a}).get_json().get("error")
     assert s.character["credits"] == wallet - price - reserve
 

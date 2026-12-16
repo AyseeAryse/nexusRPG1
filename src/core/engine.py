@@ -2235,7 +2235,15 @@ class GameEngine:
                         "game_time": d.get("game_time", {}),
                     })
                 except (json.JSONDecodeError, KeyError, IOError): pass
-        return saves
+
+        def saved_at(row):
+            try:
+                return datetime.fromisoformat(row["save_time"]).timestamp()
+            except (ValueError, TypeError, OverflowError, OSError):
+                return -float("inf")
+
+        # File names contain a random campaign ID before their timestamp.
+        return sorted(saves, key=saved_at, reverse=True)
 
     def delete_save(self, slot_name: str) -> Dict:
         fp = self._save_path(slot_name)
