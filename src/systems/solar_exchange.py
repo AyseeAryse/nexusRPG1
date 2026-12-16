@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -353,6 +353,7 @@ def open_day(s, day):
         sent = []
         contest = None
         handled = False
+        docket_event = None
         for lane in cfg["lanes"]:
             route = lane["route"]
             if route == tender.ROUTE and cfg.get("freight_tender"):
@@ -360,6 +361,10 @@ def open_day(s, day):
                     continue
                 handled = True
                 offers, contest = tender.clear(m, s, day, cap[route], shipment_quote, dispatch)
+            elif lane["id"] == earth_spares.LANE:
+                single, docket_event = garden_docket.cycle(s, m, lane, day, cap[route],
+                                                          route in blocked, shipment_quote, dispatch)
+                offers = [single] if single else []
             else:
                 single = dispatch(m, s, lane, day, cap[route])
                 offers = [single] if single else []
@@ -381,6 +386,8 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if docket_event:
+            report["garden_docket"] = docket_event
         if lunar_crop is not None:
             report["agroluna"] = lunar_crop
         if remanufacture:
@@ -498,6 +505,10 @@ def feed(s):
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
         if key == "moon" and (farm := report.get("agroluna")) is not None:
             lines.append(f"AgroLuna: собрано {farm['grown']} партий, выдано местным {farm['local']}, в местном резерве {farm['reserve']}.")
+        if key == "mars" and (docket := report.get("garden_docket")):
+            lines.append("Закупочная комиссия Белого Сада: " + garden_docket.MESSAGES[docket["reason"]])
+            if docket.get("decision"):
+                lines.append(garden_docket.DECISIONS[docket["decision"]])
         if key == "mars" and (rem := report.get("mars_refurbish_paid")):
             lines.append(f"Белый Сад: из одного местного возвратного узла восстановлена оснастка теплиц; оплачено {rem} ₡.")
         if key == "belt" and report.get("restart_meals"):
@@ -583,6 +594,8 @@ def view(s):
     if earth_spares.KEY in m["cfg"]:
         if key == "mars":
             data["received_earth_spares"] = m["totals"].get("received_earth_spares", 0)
+            if docket := garden_docket.public(m):
+                data["garden_docket"] = docket
         elif key == "earth":
             data["earth_spares_stock"] = m["stock"]["earth_parts"]
     if key == "mars" and (reclaim := m["cfg"].get(mars_reclaim.KEY)):
@@ -619,6 +632,10 @@ def prompt(s):
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
+    if (docket := v.get("garden_docket")) is not None:
+        data.append("Закупки Белого Сада: " + docket["reason"])
+        if docket["review"]:
+            data.append(docket["review"] + " Груз и деньги меняет только движок.")
     if "received_earth_spares" in v:
         data.append(f"Белый Сад принял {v['received_earth_spares']} совместимых узлов из конечного земного резерва.")
     if "earth_spares_stock" in v:
