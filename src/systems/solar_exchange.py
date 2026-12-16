@@ -698,6 +698,10 @@ def prompt(s):
     if v.get("treasury"):
         pub = v["treasury"]
         data.append(f"Казна промышленного узла {pub['balance']} ₡, резерв {pub['reserve']} ₡; разведка оплачена на {pub['survey_spend']} ₡.")
+        if (civic := pub.get("civic_works")) is not None:
+            data.append(f"За последний расчётный период фонд получил {civic['royalties']} ₡ роялти; "
+                        f"в региональную смету переведено {civic['paid']} ₡. "
+                        "Это ещё не оплата смен.")
         if cofund := pub.get("cofund"):
             data.append(f"Разведка «{cofund['name']}»: утверждено {cofund['public_share']} ₡ из свободной сметы, "
                         f"не хватает {cofund['gap']} ₡. Взнос из личных средств не даёт права на участок.")

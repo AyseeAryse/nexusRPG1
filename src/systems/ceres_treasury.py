@@ -2,7 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 
-from . import economic_ledger as ledger, mineral_market as mineral
+from . import economic_ledger as ledger, mineral_market as mineral, ceres_royalty_works as civic
 
 FILE = "CERES_TREASURY_2387.json"
 KEY = "treasury"
@@ -44,6 +44,7 @@ def install(m, s, spec, day):
     v[KEY] = {"cfg": deepcopy(spec), "installed": day, "next_dues": None, "arrears": 0,
               "royalties": 0, "fees": 0, "services": 0, "survey_spend": 0, "assets": 0,
               "program": {}, "last_deferral": None}
+    civic.install(s, m, v[KEY])
 
 
 def state(m):
@@ -302,11 +303,18 @@ def cycle(s, m, day, minute):
         return
     if t["next_dues"] is None:
         t["next_dues"] = day + t["cfg"]["period_days"]
-    if day >= t["next_dues"]:
+    close_period = day >= t["next_dues"]
+    if close_period:
         _levy(s, v, t, day, minute)
         t["next_dues"] += t["cfg"]["period_days"]
     _transfer_sites(s, v, t, day, minute)
     _program(s, m, v, t, day, minute)
+    if close_period and (flow := civic.close(s, m, t, FUND, day, minute)):
+        if flow["paid"]:
+            mineral.notice(v, day, f"Из полученного роялти направлено на районные смены {flow['paid']} ₡. "
+                           "Это пополнение сметы, а не уже выполненные смены.")
+        elif flow["withheld"]:
+            mineral.notice(v, day, "Роялти остались в промышленной смете: первоочередные обязательства и резерв.")
 
 
 def public(s, m):
@@ -321,6 +329,7 @@ def public(s, m):
             "assessed_site_dues": sum(r.get("fee_arrears", 0) for r in m[mineral.KEY]["sites"].values()),
             "royalties":t["royalties"], "fees":t["fees"], "public_costs":t["services"],
             "survey_spend":t["survey_spend"], "transfers":t["assets"],
+            **({"civic_works":dict(t[civic.KEY]["last"])} if t.get(civic.KEY,{}).get("last") else {}),
             "program":[{"name":p["label"], "status":t["program"][p["id"]]["status"],
                          "patron_share":t["program"][p["id"]].get("patron_share", 0)}
                        for p in t["cfg"]["prospects"] if p["id"] in t["program"]]}
@@ -346,8 +355,9 @@ def check(s, m):
                          and private["payer_external"] and not private["imported"])))
 
     return {
+        **civic.check(s, m, t, FUND),
         "ceres_public_budget": t["arrears"] >= 0
-        and ledger.balance(j, FUND) == t["cfg"]["opening"] + t["royalties"] + t["fees"] - t["services"] - t["survey_spend"],
+        and ledger.balance(j, FUND) == t["cfg"]["opening"] + t["royalties"] + t["fees"] - t["services"] - t["survey_spend"] - t.get(civic.KEY, {}).get("paid", 0),
         "ceres_survey_sources": all(survey_matches(p) for p in t["cfg"]["prospects"] if p["id"] in t["program"]),
         "ceres_prospect_titles": all(
             (r["status"] == "operating") == (sid in by_id)
