@@ -1,6 +1,6 @@
 """One finite joint restart: physically reserved food, parts, and working cash."""
 
-from . import economic_ledger as ledger, freight_tender as tender
+from . import economic_ledger as ledger, freight_tender as tender, mineral_market
 
 KEY = "restart_compact"
 ESCROW = "Solar:restart_working_cash_escrow"
@@ -122,18 +122,58 @@ def accept(s, m, row, minute):
     c["accepted"] = row["due"]
 
 
+def protected_working_cash(m):
+    """Keep one financed growing cycle, an actually needed part, and overdue route service."""
+    cfg = m["cfg"]
+    protection = cfg["production"]["mars_crop_operating_cost"]
+    if not m["stock"]["mars_parts"] and no_parts_en_route(m):
+        lane = next(lane for lane in cfg["lanes"] if lane["route"] == tender.ROUTE and lane["cargo"] == "parts")
+        ceiling = cfg.get("freight_tender", {}).get("premium_per_lot", {}).get(lane["id"], 0)
+        protection += lane["unit_price"] + mineral_market.mark_up(m) + lane["freight"] + ceiling
+    protection += sum(rule["service_cost"] for route, rule in cfg["maintenance"].items()
+                      if rule["operator"] == "mars" and
+                      m["wear"][route] >= rule["wear_limit"])
+    return protection
+
+
 def collect(s, m, row, minute):
     if KEY not in m or (row["origin"], row["destination"], row["cargo"]) != ("mars","belt","food"):
         return
     c = m[KEY]["contract"]
     if not c or c["accepted"] is None or row["sent"] < c["accepted"] or not c["remaining"]:
         return
-    paid = min(c["remaining"], row["value"] * m["cfg"][KEY]["repay_pct"] // 100)
+    cfg = m["cfg"][KEY]
+    scheduled = min(c["remaining"], row["value"] * cfg["repay_pct"] // 100)
+    paid = scheduled
+    floor = protected_working_cash(m) if cfg.get("protect_working_cash") else 0
+    decision = None
+    petition = c.get("petition")
+    if floor and petition and petition["status"] == "filed" and minute >= petition["at"]:
+        if minute >= petition["expires"]:
+            petition["status"] = "expired"
+        elif scheduled:
+            if m["stock"]["mars_parts"] <= 1 or m["mars_unfed"]:
+                petition["status"] = "approved"
+                floor += m["cfg"]["production"]["mars_crop_operating_cost"]
+            else:
+                petition["status"] = "declined"
+            petition["decided"] = minute
+        if petition["status"] != "filed":
+            decision = petition["status"]
+    if floor:
+        pay_capacity = max(0, ledger.balance(s.economic_ledger, row["seller"]) - floor)
+        paid = min(scheduled, pay_capacity)
     if paid:
         ledger.transfer(s.economic_ledger, row["id"] + ":restart-setoff", row["seller"], row["buyer"], paid,
                         minute, "Погашение аванса из выручки за принятое продовольствие", c["ref"])
         c["remaining"] -= paid
         c["paid"] += paid
+    if scheduled:
+        if scheduled > paid:
+            c["last_deferred"] = {"ref":row["id"], "minute":minute}
+        return {"paid": paid, "deferred": scheduled - paid, "remaining": c["remaining"],
+                **({"petition":decision} if decision else {})}
+    return None
 
 
 def check(s, m):

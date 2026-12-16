@@ -187,7 +187,9 @@ def accept(s, m, day):
         else:
             watch.open_offer(s, m, row)
             dividend.register(s, m, row)
-            restart.collect(s, m, row, moment(row["due"]))
+            accumulated = restart.collect(s, m, row, moment(row["due"]))
+            if accumulated:
+                row["restart_payment"] = accumulated
         arrived.append(row)
     m["orders"] = transit
     return arrived
@@ -366,6 +368,8 @@ def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
     if row.get("premium"):
         result["freight_premium"] = row["premium"]
+    if "restart_payment" in row:
+        result["restart_payment"] = row["restart_payment"]
     if row.get("restart"):
         result["restart"] = True
     elif row["cargo"] == "parts" and "value" in row:
@@ -463,6 +467,16 @@ def feed(s):
                 progress = f"Отправлено: {city}" if status == "sent" else f"Принято из узла «{city}»"
                 lines.append(f"{progress} · {goods(shipment['cargo'])}: {shipment['qty']}."
                              + (" Договор перезапуска теплиц с оборотным авансом." if shipment.get("restart") else ""))
+                if (payment := shipment.get("restart_payment")) is not None:
+                    lines.append(f"В счёт аванса перечислено {payment['paid']} ₡, остаток долга {payment['remaining']} ₡."
+                                 + (f" Из расчёта отложено {payment['deferred']} ₡: деньги нужны на следующий урожай."
+                                    if payment["deferred"] else ""))
+                    if result := payment.get("petition"):
+                        lines.append({
+                            "approved":"Совет Белого Сада оставил оборотный запас на два урожая при этом расчёте.",
+                            "declined":"Совет Белого Сада не повысил запас: комплектов на складе достаточно.",
+                            "expired":"Срок рассмотрения петиции истёк до расчёта.",
+                        }[result])
         if key in ("mars","belt") and f"{key}_unfed" in report:
             missing = report[f"{key}_unfed"]
             if missing:

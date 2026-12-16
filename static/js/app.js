@@ -1937,7 +1937,7 @@ async function renderWorldPanel(container) {
                 card.append(row);
             };
             line(trade.role_note);
-            for (const offer of data.freight_watch || []) {
+            for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || [])]) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'world-action';

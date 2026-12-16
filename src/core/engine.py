@@ -27,7 +27,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems import ceres_treasury, economic_scale, mineral_market
-from src.systems import district_incidents, lunar_filters, freight_watch, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import district_incidents, lunar_filters, freight_watch, restart_council, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -577,6 +577,9 @@ class GameEngine:
         if cargo_duty is not None:
             return {"immediate": cargo_duty}
 
+        petition = restart_council.route(self, action.strip())
+        if petition is not None:
+            return {"immediate":petition}
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print
@@ -1119,6 +1122,9 @@ class GameEngine:
         parts.extend(orbit.prompt(self, action))
         parts.extend(lunar_filters.prompt(self.state))
         parts.extend(solar_exchange.prompt(self.state))
+        if restart_council.options(self):
+            parts.append("Совет Белого Сада принимает петицию увеличить запас при следующем расчёте. "
+                         "Герой может только подать петицию; решение и проводки выполняет движок.")
         options = freight_watch.options(self)
         if options:
             parts.append("Порт: доступна оплачиваемая сверка уже принятого груза. Это не право распоряжаться рейсом или грузом.")
