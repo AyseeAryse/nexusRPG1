@@ -59,6 +59,8 @@ def shape(s, key, original):
     elif key == "solar":
         if values.get("freight_watch"):
             config["freight_watch"] = {**values["freight_watch"], "wage": b["technician_shift"]}
+        if values.get("freight_dividend"):
+            config["freight_dividend"] = deepcopy(values["freight_dividend"])
         if values.get("freight_tender"):
             config["freight_tender"] = deepcopy(values["freight_tender"])
         for actor, account in config["operating_accounts"].items():

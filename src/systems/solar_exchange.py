@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch
+from . import freight_watch as watch, freight_dividend as dividend
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -90,6 +90,7 @@ def install(state, spec, routes, zones, day):
     if cfg.get("freight_tender"):
         ledger.open_account(j, MC_SLOT_RESERVE, 0, "Надбавки за дефицит окон Марс–Церера после приёмки, только на обслуживание маршрута.")
     watch.install(s=state, m=m)
+    dividend.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -180,6 +181,7 @@ def accept(s, m, day):
             m["stock"][dest] += row["qty"]
         amount(m, f"received_{dest}", row["qty"])
         watch.open_offer(s, m, row)
+        dividend.register(s, m, row)
         arrived.append(row)
     m["orders"] = transit
     return arrived
@@ -311,6 +313,9 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        dividends = dividend.distribute(s, m, moment(day))
+        if dividends:
+            report["freight_dividend"] = dividends
         if contest:
             report["freight_tender"] = contest
     if recent:
@@ -405,6 +410,11 @@ def feed(s):
             lines.append(f"Конкурс за окно Марс ↔ Церера: заявлено {contest['requested']} партий, "
                          f"погружено {contest['loaded']}, не прошли отбор {contest['deferred']}. "
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
+        port_share = report.get("freight_dividend", {}).get(key, {})
+        if port_share.get("paid"):
+            lines.append(f"В фонд дополнительных смен порта поступило {port_share['paid']} ₡ с принятого фрахта.")
+        if port_share.get("withheld"):
+            lines.append("Часть отчисления осталась у оператора на ремонт и оборотные расходы. Долг не начислен.")
         for status in ("arrived","sent"):
             for shipment in report[status]:
                 if key not in (shipment["origin"], shipment["destination"]):
@@ -549,6 +559,7 @@ def check(s):
             for report in m["reports"] if (contest := report.get("freight_tender"))
         ),
         **watch.check(s, m),
+        **dividend.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
