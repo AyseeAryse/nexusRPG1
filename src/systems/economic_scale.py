@@ -71,6 +71,11 @@ def shape(s, key, original):
             "pack_price":b["ration_pack_price"], "packs_per_lot":b["packs_per_food_lot"],
             **{n:values[n] for n in ("part_retail","ration_pressure_step","material_premium","part_pressure_step")},
         })
+        if values.get("mars_ration_coop"):
+            terms = deepcopy(values["mars_ration_coop"])
+            terms["net_wages"] = values["plant_cycle"]["crew_shifts"] * b["technician_shift"]
+            terms["cycle_food_budget"] = terms.pop("household_food_shifts") * b["technician_shift"]
+            config["mars_ration_coop"] = terms
         config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
                                     belt_ore_work_cost=operating(values["smelting"]),
                                     belt_reclaim_work_cost=operating(values["reclaim"]))
