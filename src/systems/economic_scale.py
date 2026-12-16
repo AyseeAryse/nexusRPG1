@@ -49,6 +49,8 @@ def shape(s, key, original):
             config["appropriation"].update(freight=values["freight_appropriation"], maintenance=values["maintenance_appropriation"])
             config["route"].update(**{n:values[n] for n in ("crew_per_voyage_day","port_fixed","handling_per_unit","carrier_working_cash")})
             config["charter_cycle"]["amount"] = values["charter_assessment"]
+            if values.get("maintenance_sponsors"):
+                config["charter_cycle"]["sponsors"] = deepcopy(values["maintenance_sponsors"])
             config["charter_cycle"]["emergency"]["cap"] = values["emergency_cap"]
         else:   # local household backup
             config["emergency_cost"] = values["emergency_cost"]

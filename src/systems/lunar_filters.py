@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply
+from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -148,7 +148,7 @@ def report(row):
     if row.get("maintenance_paid") or row.get("maintenance_arrears"):
         text.append(f"Плановое обслуживание: в резерв поступило {row['maintenance_paid']} ₡; долг {row['maintenance_arrears']} ₡.")
     if row.get("missed_assessments"):
-        text.append("Очередной взнос по хартии не поступил.")
+        text.append(f"Взносов по хартии не поступило вовремя: {row['missed_assessments']}.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
     if row.get("missing_repair_inputs"):
@@ -171,7 +171,12 @@ def view(s):
     text = f"Сменных модулей в резерве: {w['stock']}. Плановые замены сверяют каждые пять суток."
     if (s.critical_shipment or {}).get("stage") == "arrived" and not w["registered"]:
         text += " Земной рейс принят, но груз ещё не зачислен в резерв."
-    return {"stock": w["stock"], "reports": feed(s), "text": text}
+    sponsors = charter_budget.public_sponsors(s)
+    if sponsors:
+        text += (f"Дополнительная программа подписантов: получено {sponsors['paid']} из "
+                 f"{sponsors['assessed']} ₡, просрочка {sponsors['arrears']} ₡.")
+    return {"stock": w["stock"], "reports": feed(s), "text": text,
+            **({"additional_charter_funding": sponsors} if sponsors else {})}
 
 
 def prompt(s):
