@@ -43,7 +43,11 @@
                 <button class="btn btn-primary btn-lg btn-block" id="start-ghetto" onclick="showScreen('ghetto-start')">Новая история · Ребёнок из гетто</button>
                 <button class="btn btn-lg btn-block" id="start-mvp" onclick="showScreen('mvp-start')">Начать плейтест · Фильтры не пришли</button>
                 <button class="btn btn-lg btn-block" onclick="beginNewGame()">Свободная игра с ведущим</button>
-                <button class="btn btn-lg btn-block" onclick="beginNewGame('academic_authorship')">Учебный старт · Кому принадлежит работа?</button>
+                <details class="corridor-menu">
+                    <summary>Академический мыс · Кому принадлежит работа?</summary>
+                    <button class="btn btn-block" onclick="beginNewGame('academic_authorship')">Учебный старт · Стажёр</button>
+                    <button class="btn btn-block" onclick="beginNewGame('academic_clerk')">Секретарь комиссии</button>
+                </details>
                 <button class="btn btn-lg btn-block" onclick="showScreen('heir-start')">Старт наследника · Чужая подпись</button>
                 <button class="btn btn-lg btn-block" onclick="showSaves()">Загрузить кампанию</button>
                 <details class="corridor-menu">
