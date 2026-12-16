@@ -48,7 +48,7 @@ def protected_cash(m):
     liquidity_floor = minerals.get("workshop_cash_reserve", 0)
     premium = cfg.get("freight_tender", {}).get("premium_per_lot", {})
     imports = sum(l["freight"] + l["limit"] * (l["unit_price"] + premium.get(l["id"], 0))
-                  for l in cfg["lanes"] if l["to"] == "belt")
+                  for l in cfg["lanes"] if l["to"] == "belt" and (l["id"] != "moon_to_belt_food" or m.get("agroluna", {}).get("opened") is not None))
     return maintenance + max(liquidity_floor, work + imports + ore)
 
 

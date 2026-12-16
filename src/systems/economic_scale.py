@@ -4,6 +4,9 @@ A legacy save has no profile. Its prices, balances and in-flight contracts are
 not retroactively converted. Physical capacities are independent of prices.
 """
 from copy import deepcopy
+from os import environ
+
+from . import agroluna
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -11,6 +14,8 @@ FILE = "ECONOMIC_SCALE_2387.json"
 def install(s, spec):
     if spec and not s.economic_scale:
         s.economic_scale = deepcopy(spec)
+        if environ.get("NEXUS_AGROLUNA_PILOT") != "1":
+            s.economic_scale.get("solar", {}).pop("agroluna", None)
 
 
 def shape(s, key, original):
@@ -78,6 +83,7 @@ def shape(s, key, original):
             terms["net_wages"] = values["plant_cycle"]["crew_shifts"] * b["technician_shift"]
             terms["cycle_food_budget"] = terms.pop("household_food_shifts") * b["technician_shift"]
             config["mars_ration_coop"] = terms
+        agroluna.shape(config, deepcopy(values.get("agroluna")))
         config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
                                     belt_ore_work_cost=operating(values["smelting"]),
                                     belt_reclaim_work_cost=operating(values["reclaim"]))

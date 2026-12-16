@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -72,7 +72,7 @@ def install(state, spec, routes, zones, day):
         lane["days"] = route["base_travel_time_days"]
         if (lane["days"] <= 0 or lane["days"] % 5
                 or min(lane[key] for key in ("limit", "unit_price", "freight", "safety", "cycle_demand")) <= 0
-                or lane["limit"] > cfg["route_capacity"][lane["route"]]):
+                or lane["limit"] > cfg["route_capacity"][lane["route"]] * lane.get("lots_per_slot",1)):
             raise ValueError("Invalid lane capacity or handling time")
     if len({l["id"] for l in cfg["lanes"]}) != len(cfg["lanes"]):
         raise ValueError("Duplicate trade lane")
@@ -93,6 +93,7 @@ def install(state, spec, routes, zones, day):
     dividend.install(state, m)
     mars_rations.install(state, m)
     restart.install(state, m)
+    agroluna.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -108,13 +109,20 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     src, dst, cargo = lane["from"], lane["to"], lane["cargo"]
     acct = m["cfg"]["operating_accounts"]
     j = s.economic_ledger
-    source_store = f"{src}_{cargo}"
-    available = m["stock"][source_store]
+    if lane["id"] in ("moon_to_belt_food","belt_to_moon_farm_kits"):
+        terms = agroluna.terms(s, m, lane)
+        if terms is None:
+            return None
+        source_store, available, buyer, seller, reserve = terms
+    else:
+        source_store = f"{src}_{cargo}"
+        available = m["stock"][source_store]
+        buyer = BUYER[dst] if dst in BUYER else acct[dst]
+        seller = BUYER[src] if src in BUYER else acct[src]
+        reserve = m["cfg"]["protected_local_cash"].get(dst, 0)
     if src == "mars" and cargo == "food":
         # Protect next settlement's household ration before selling abroad.
         available = max(0, available - m["cfg"]["production"]["mars_local_food"])
-    buyer = BUYER[dst] if dst in BUYER else acct[dst]
-    seller = BUYER[src] if src in BUYER else acct[src]
     if buyer == seller or buyer not in j["accounts"] or seller not in j["accounts"]:
         return None
     on_hand = (m["stock"].get(f"{dst}_{cargo}", 0) if dst != "earth" else s.orbit["stock"])
@@ -123,10 +131,9 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     underway = sum(r["qty"] for r in m["orders"] if r["destination"] == dst and r["cargo"] == cargo)
     target = lane["safety"] + lane["cycle_demand"] * ((lane["days"] + m["cfg"]["cycle_days"] - 1) // m["cfg"]["cycle_days"])
     shortage = max(0, target - on_hand - underway)
-    reserve = m["cfg"]["protected_local_cash"].get(dst, 0)
     budget = ledger.balance(j, buyer) - reserve
-    unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo == "parts" else 0)
-    qty = min(shortage, available, capacity, lane["limit"],
+    unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo in ("parts","farm_kits") else 0)
+    qty = min(shortage, available, capacity * lane.get("lots_per_slot",1), lane["limit"],
               max(0, (budget - lane["freight"]) // (unit_price + premium)))
     if qty <= 0:
         return None
@@ -155,7 +162,10 @@ def dispatch(m, s, lane, day, capacity, premium=0):
                 "freight":freight, **({"premium":premium * qty} if premium else {}),
                 # Service costs are earned by local cooperative handlers, not a permanent money sink.
                 "handler":acct["belt"] if lane["route"] in ("ROUTE-MC", "ROUTE-LB") else acct["mars"]}
-    amount(m, f"sent_{source_store}", qty)
+    factor = lane.get("lots_per_slot",1)
+    if factor != 1:
+        shipment["slots"] = (qty + factor - 1) // factor
+    amount(m, "sent_belt_farm_kits" if cargo == "farm_kits" else f"sent_{source_store}", qty)
     m["orders"].append(shipment)
     return shipment
 
@@ -284,6 +294,7 @@ def open_day(s, day):
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
         reserve_used = m.get(restart.KEY, {}).get("used", 0)
+        lunar_crop = agroluna.cycle(s, m, day, moment(day), amount)
         crop, parts, ration_receipt = production(s, m, day)
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
         treasury.cycle(s, m, day, moment(day))
@@ -331,8 +342,9 @@ def open_day(s, day):
                 single = dispatch(m, s, lane, day, cap[route])
                 offers = [single] if single else []
             for order in offers:
-                cap[route] -= order["qty"]
-                m["wear"][route] += order["qty"]
+                slots = order.get("slots",order["qty"])
+                cap[route] -= slots
+                m["wear"][route] += slots
                 sent.append(order)
             if route == tender.ROUTE:
                 relief = restart.dispatch(s, m, cap[tender.ROUTE], day, moment(day),
@@ -347,6 +359,8 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if lunar_crop is not None:
+            report["agroluna"] = lunar_crop
         if reserve_used:
             report["restart_meals"] = reserve_used
         if ration_receipt is not None:
@@ -366,6 +380,8 @@ def open_day(s, day):
 
 def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
+    if "slots" in row:
+        result["slots"] = row["slots"]
     if row.get("premium"):
         result["freight_premium"] = row["premium"]
     if "restart_payment" in row:
@@ -430,7 +446,7 @@ def label(m, key):
 
 
 def goods(cargo):
-    return {"food":"пайки (партии)", "parts":"ремкомплекты (партии)", "scrap":"возвратный лом (партии)"}[cargo]
+    return {"food":"пайки (партии)", "parts":"ремкомплекты (партии)", "scrap":"возвратный лом (партии)", "farm_kits":"оснастка теплиц (комплекты)"}[cargo]
 
 
 def feed(s):
@@ -452,6 +468,8 @@ def feed(s):
             lines.append(f"Конкурс за окно Марс ↔ Церера: заявлено {contest['requested']} партий, "
                          f"погружено {contest['loaded']}, не прошли отбор {contest['deferred']}. "
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
+        if key == "moon" and (farm := report.get("agroluna")) is not None:
+            lines.append(f"AgroLuna: собрано {farm['grown']} партий, выдано местным {farm['local']}, в местном резерве {farm['reserve']}.")
         if key == "belt" and report.get("restart_meals"):
             lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
         port_share = report.get("freight_dividend", {}).get(key, {})
@@ -576,7 +594,7 @@ def check(s):
     balances = {
         "mars_food": opening["mars_food"] + g("made_mars_food",0) - g("eaten_mars_food",0) - g("sent_mars_food",0) - g("sold_mars_food",0),
         "belt_food": opening["belt_food"] + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
-        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sold_belt_parts",0),
+        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sent_belt_farm_kits",0) - g("sold_belt_parts",0),
         "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) - g("used_mars_parts",0),
         "moon_parts": opening["moon_parts"] + g("received_moon_parts",0) - g("used_moon_parts",0),
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
@@ -585,7 +603,8 @@ def check(s):
         "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0),
     }
     for cargo, origins, destinations in (
-        ("food", ("mars",), ("belt", "earth")),
+        ("food", ("mars", "moon"), ("belt", "earth")),
+        ("farm_kits", ("belt",), ("moon",)),
         ("parts", ("belt",), ("mars", "moon")),
         ("scrap", ("mars", "moon"), ("belt",)),
     ):
@@ -605,7 +624,7 @@ def check(s):
         "solar_escrow": order_total == ledger.balance(s.economic_ledger, ESCROW),
         "solar_earth_receipts": m["earth_waiting"] == g("received_earth_food",0) - g("unloaded_earth_food",0),
         "solar_route_limits": all(
-            0 <= room and room + sum(r["qty"] for r in report["sent"] if r["route"] == route)
+            0 <= room and room + sum(r.get("slots",r["qty"]) for r in report["sent"] if r["route"] == route)
             == (0 if route in report["closed"] else tender.capacity(m["cfg"], route, report["day"] - m["epoch"]))
             for report in m["reports"] for route,room in report.get("available_after_dispatch", {}).items()),
         "solar_freight_tender": all(
@@ -620,6 +639,7 @@ def check(s):
         **dividend.check(s, m),
         **mars_rations.check(s, m),
         **restart.check(s, m),
+        **agroluna.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
