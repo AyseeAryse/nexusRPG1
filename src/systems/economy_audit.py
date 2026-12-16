@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import economic_scale as econ, economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, solar_exchange
+from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, lunar_filters, market_network, polar_procurement, ration_finance, solar_exchange
 
 
 def inspect(state):
@@ -31,6 +31,22 @@ def inspect(state):
     if p:
         accuracy["workshop_cash"] = ledger.balance(j, polar_procurement.WORKSHOP) == sum(
             r["cost"] for r in p["repair_orders"].values())
+    sponsor_totals = charter.public_sponsors(state)
+    if sponsor_totals is not None:
+        prefix = f"{charter.KEY}:sponsor:"
+        calls = {key: row for key, row in state.citylife[charter.KEY]["calls"].items()
+                 if key.startswith(prefix)}
+        posts = {key: row for key, row in j["entries"].items() if key.startswith(prefix)}
+        assessed = sum(row["amount"] for row in calls.values())
+        paid = sum(row["paid"] for row in calls.values())
+        accuracy["l01_sponsor_funding"] = (
+            sponsor_totals == {"assessed": assessed, "paid": paid, "arrears": assessed - paid}
+            and set(posts) == {key for key, row in calls.items() if row["paid"]}
+            and all(row["amount"] == calls[key]["paid"] and row["payee"] == polar_procurement.MAINTENANCE
+                    and row["reference"] == charter.SPONSOR_REF
+                    and row["payer"] == charter.sponsor_account(key.split(":")[2])
+                    for key, row in posts.items())
+        )
     m = state.citylife.get(market_network.KEY)
     if m:
         order = m["order"]

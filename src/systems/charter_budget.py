@@ -5,6 +5,7 @@ from . import economic_ledger as ledger
 
 KEY = "charter_budget"
 DAY = 1440
+SPONSOR_REF = "WB-088:L01:maintenance-program"
 
 
 def install(state, cfg, first_day):
@@ -13,10 +14,57 @@ def install(state, cfg, first_day):
     period, amount = cfg["interval_days"], cfg["amount"]
     if any(type(x) is not int or x <= 0 for x in (period, amount)):
         raise ValueError("Invalid charter schedule")
+    sponsors = cfg.get("sponsors", {})
+    seats = cfg["emergency"]["seats"]
+    for actor, terms in sponsors.items():
+        if (actor not in seats or actor == "JP" or not terms["basis"]
+                or any(type(terms[k]) is not int or terms[k] <= 0
+                       for k in ("opening", "installment", "term"))):
+            raise ValueError("Invalid L-01 sponsor appropriation")
+    if sponsors:
+        j = ledger.book(state)
+        for actor, terms in sorted(sponsors.items()):
+            ledger.open_account(j, sponsor_account(actor), terms["opening"], terms["basis"])
     state.citylife[KEY] = {
         "policy": deepcopy(cfg), "next_day": first_day + period, "serial": 0,
         "calls": {}, "mandate": None, "proceedings": {}, "amount": amount,
     }
+
+
+def sponsor_account(actor):
+    return f"{actor}:l01_additional_maintenance_program"
+
+
+def _apply_sponsors(c, journal, serial, due, maintenance):
+    sponsors = c["policy"].get("sponsors", {})
+    if not sponsors:
+        return []
+    public = c.setdefault("sponsor_totals", {"assessed": 0, "paid": 0, "arrears": 0})
+    outcomes = []
+    for actor, terms in sorted(sponsors.items()):
+        if serial > terms["term"]:
+            continue
+        amount = terms["installment"]
+        origin = sponsor_account(actor)
+        event = f"{KEY}:sponsor:{actor}:{serial}"
+        paid = int(ledger.balance(journal, origin) >= amount) * amount
+        if paid:
+            ledger.transfer(journal, event, origin, maintenance, paid, due * DAY + 480,
+                            f"Взнос {actor} на обслуживание L-01", SPONSOR_REF)
+        c["calls"][event] = {"due": due, "amount": amount, "paid": paid,
+                             "reason": "paid" if paid else "insufficient"}
+        public["assessed"] += amount
+        public["paid"] += paid
+        public["arrears"] += amount - paid
+        outcomes.append(bool(paid))
+    return outcomes
+
+
+def public_sponsors(state):
+    c = state.citylife.get(KEY, {})
+    if not c.get("policy", {}).get("sponsors"):
+        return None
+    return dict(c.get("sponsor_totals", {"assessed": 0, "paid": 0, "arrears": 0}))
 
 
 def contributions(state, day, treasury, maintenance):
@@ -41,6 +89,7 @@ def contributions(state, day, treasury, maintenance):
             ledger.transfer(j, key, treasury, maintenance, amount, due * DAY + 480,
                             "Периодический взнос подписанта на обслуживание", "WB-088:polar-appropriation")
         out.append(paid)
+        out.extend(_apply_sponsors(c, j, serial, due, maintenance))
     return out
 
 
