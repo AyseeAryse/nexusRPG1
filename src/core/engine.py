@@ -681,7 +681,10 @@ class GameEngine:
                 self.state.corridor["revision"] += 1
             self.state.conversation_history.append({"role": "user", "content": action.strip()})
             settled = self._finish_timed_action(action.strip(), *result)
-            if local_payroll.settle(self.state, self._campaign_minute()):
+            minute = self._campaign_minute()
+            paid_shift = local_payroll.settle(self.state, minute)
+            paid_assignment = local_payroll.settle_assignment(self.state, minute)
+            if paid_shift or paid_assignment:
                 settled["game_state"] = self._get_client_state()
             return {"immediate": settled}
 

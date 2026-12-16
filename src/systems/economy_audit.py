@@ -57,6 +57,7 @@ def inspect(state):
         accuracy["capacity"] = all(0 <= row["filter_points"] + row["food_points"] <= row["capacity"]
                                    for row in m["reports"])
     accuracy.update(local_payroll.audit(state))
+    accuracy.update(local_payroll.audit_assignments(state))
     accuracy.update(opening_flight.audit(state))
     accuracy.update(regional_work.check(state))
     accuracy.update(solar_exchange.check(state))
