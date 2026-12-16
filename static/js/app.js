@@ -2057,12 +2057,21 @@ function addPublicAccounts(container) {
                 return;
             }
             add(body, 'p', (report.place || 'Поселение') + ' · отдельные программы, не весь бюджет или капитал региона.');
+            if (report.combined) {
+                const total = report.combined;
+                add(body, 'p', 'Итого по этим программам, без переводов между ними: поступило '
+                    + cash(total.received) + ' · выплачено ' + cash(total.paid) + ' · остаток ' + cash(total.cash) + '.');
+            }
             for (const book of report.books) {
                 const card = document.createElement('section');
                 card.className = 'world-market';
                 add(card, 'strong', book.title);
                 add(card, 'p', 'На старте ' + cash(book.opening) + ' · поступило ' + cash(book.received)
                     + ' · выплачено ' + cash(book.paid) + ' · остаток ' + cash(book.cash));
+                if (book.interprogram) {
+                    add(card, 'p', 'Переводы между программами: +' + cash(book.interprogram.received)
+                        + ' / −' + cash(book.interprogram.paid) + '. Не включены в оборот.');
+                }
                 if (!book.balanced) add(card, 'p', 'Остаток расходится с проводками.');
                 add(card, 'p', 'За ' + report.window_days + ' суток: +' + cash(book.recent.received)
                     + ' / −' + cash(book.recent.paid) + '. Внутренние переводы (' + cash(book.internal_moves) + ') не входят в оборот.');

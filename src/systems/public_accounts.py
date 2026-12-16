@@ -129,7 +129,7 @@ def view(s, now):
             group_for[key] = name
     replay = {key: j["accounts"][key]["opening"] for key in group_for}
     sums = {name: {"in": defaultdict(int), "out": defaultdict(int),
-                   "last_in": 0, "last_out": 0, "internal": 0} for name, _, _, _ in scopes}
+                   "last_in": 0, "last_out": 0, "internal": 0, "cross_in": 0, "cross_out": 0} for name, _, _, _ in scopes}
     for key, row in j["entries"].items():
         if titles is not None:
             titles.include(key, row)
@@ -144,6 +144,10 @@ def view(s, now):
             replay[row["payee"]] += amount
         if payer == payee:
             sums[payer]["internal"] += amount
+            continue
+        if payer and payee:
+            sums[payer]["cross_out"] += amount
+            sums[payee]["cross_in"] += amount
             continue
         current = now - WINDOW * DAY < row["minute"] <= now
         if payer:
@@ -167,15 +171,22 @@ def view(s, now):
         books.append({
             "id": name, "title": title,
             "opening": start, "received": received, "paid": paid, "cash": cash,
-            "balanced": cash == start + received - paid
+            "balanced": cash == start + received - paid + fact["cross_in"] - fact["cross_out"]
                         and all(replay[key] == j["accounts"][key]["balance"] for key, _ in accounts),
             "internal_moves": fact["internal"],
+            **({"interprogram": {"received": fact["cross_in"], "paid": fact["cross_out"]}}
+               if fact["cross_in"] or fact["cross_out"] else {}),
             "recent": {"received": fact["last_in"], "paid": fact["last_out"]},
             "receipt_types": [_fact(label, fact["in"][key]) for key, label in EARNS.items() if fact["in"].get(key)],
             "payment_types": [_fact(label, fact["out"][key]) for key, label in SPENDS.items() if fact["out"].get(key)],
             "accounts": rows, "separate_facts": facts,
         })
     report = {"place": loc.get("city"), "window_days": WINDOW, "books": books}
+    if any("interprogram" in b for b in books):
+        report["combined"] = {k: sum(b[k] for b in books) for k in ("opening", "received", "paid", "cash")}
+        report["combined"]["balanced"] = all(b["balanced"] for b in books) and (
+            report["combined"]["opening"] + report["combined"]["received"] - report["combined"]["paid"]
+            == report["combined"]["cash"])
     if titles is not None:
         report["concessions"] = titles.rows()
     return report
@@ -194,6 +205,9 @@ def route(e, action):
         label = "сверено" if b["balanced"] else "остаток расходится с проводками"
         lines.append(f"{b['title']}: {b['opening']} ₡ на старте, получено {b['received']} ₡, "
                      f"оплачено {b['paid']} ₡, остаток {b['cash']} ₡ ({label}).")
+        if (flow := b.get("interprogram")) is not None:
+            lines.append(f"Переводы между программами: +{flow['received']} / −{flow['paid']} ₡. "
+                         "Не новые доходы или выплаты из совокупной сметы.")
     for r in report.get("concessions", []):
         deal = r["last_transfer"]
         if deal:
