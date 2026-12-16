@@ -8,14 +8,14 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
-from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
+from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water
 
 KEY = "solar_exchange"
 FILE = "SOLAR_EXCHANGE_2387.json"
 DAY = 1440
 SOURCE = "Межпланетная торговая сводка"
 ESCROW = "Solar:shipment_escrow"
-AGRO_OPERATIONS = "WhiteGarden:water_and_grower_receipts"
+AGRO_OPERATIONS = water.SOURCE
 BELT_OPERATIONS = "Ceres:energy_and_workshop_receipts"
 ROUTE_SERVICE = "Solar:inspection_and_maintenance_receipts"
 MC_SLOT_RESERVE = "Solar:mc_earmarked_slot_receipts"
@@ -96,6 +96,7 @@ def install(state, spec, routes, zones, day):
     agroluna.install(state, m)
     mars_reclaim.install(state, m)
     earth_spares.install(state, m)
+    water.install(m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -145,12 +146,19 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     match = (agroluna.cofinance(s, m, lane, unit_price + premium + lane["freight"], budget)
              if cargo == "farm_kits" and shortage > 0 and available > 0 and capacity > 0 else 0)
     budget += match
+    recovery = 0
+    if lane["id"] == earth_spares.LANE and min(shortage, available, capacity) > 0:
+        invoice = unit_price + premium + lane["freight"]
+        recovery = water.split(s, m, buyer, budget, invoice)
+        if recovery:
+            budget = max(0, budget) + recovery  # exactly one physical lot
     qty = min(shortage, available, capacity * lane.get("lots_per_slot",1), lane["limit"],
               max(0, (budget - lane["freight"]) // (unit_price + premium)))
     if qty <= 0:
         return None
     return {"qty": qty, "shortage": shortage, "target": target, "unit_price": unit_price,
-            "source_store": source_store, "buyer": buyer, "seller": seller, "nf31_match": match}
+            "source_store": source_store, "buyer": buyer, "seller": seller, "nf31_match": match,
+            **({"water_recovery": recovery} if recovery else {})}
 
 
 def dispatch(m, s, lane, day, capacity, premium=0):
@@ -165,8 +173,11 @@ def dispatch(m, s, lane, day, capacity, premium=0):
     event = f"solar:{lane['id']}:{day}"
     freight = lane["freight"] + premium * qty
     cost = qty * unit_price + freight
-    ledger.transfer(j, event + ":reserve", buyer, ESCROW, cost - q["nf31_match"], moment(day),
-                    "Средства зарезервированы под отгруженный товар", event)
+    recovery = q.get("water_recovery", 0)
+    own = cost - q["nf31_match"] - recovery
+    if own:
+        ledger.transfer(j, event + ":reserve", buyer, ESCROW, own, moment(day),
+                        "Средства зарезервированы под отгруженный товар", event)
     m["stock"][source_store] -= qty
     shipment = {"id":event, "seller":seller, "buyer":buyer, "route":lane["route"],
                 "origin":src, "destination":dst, "cargo":cargo, "qty":qty,
@@ -178,6 +189,8 @@ def dispatch(m, s, lane, day, capacity, premium=0):
         shipment["earth_spares"] = True
     if q["nf31_match"]:
         agroluna.commit(s, m, shipment, ESCROW, q["nf31_match"], moment(day))
+    if recovery:
+        water.reserve(s, m, shipment, ESCROW, recovery, moment(day))
     factor = lane.get("lots_per_slot",1)
     if factor != 1:
         shipment["slots"] = (qty + factor - 1) // factor
@@ -210,6 +223,7 @@ def accept(s, m, day):
         amount(m, f"received_{dest}", row["qty"])
         if row.get("earth_spares"):
             amount(m, "received_earth_spares", row["qty"])
+            water.receive(m, row)
         if row.get("restart"):
             restart.accept(s, m, row, moment(row["due"]))
         else:
@@ -413,6 +427,8 @@ def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
     if row.get("earth_spares"):
         result["earth_spares"] = True
+    if row.get("water_recovery"):
+        result["water_recovery"] = row["water_recovery"]
     if "slots" in row:
         result["slots"] = row["slots"]
     if row.get("nf31_match"):
@@ -528,6 +544,10 @@ def feed(s):
                              + (" Договор перезапуска теплиц с оборотным авансом." if shipment.get("restart") else ""))
                 if shipment.get("earth_spares"):
                     lines.append("Это технически совместимые узлы из конечного земного резерва, не поставка Цереры.")
+                if utility := shipment.get("water_recovery"):
+                    lines.append(f"Водная служба Белого Сада: {utility} ₡ "
+                                 + ("в резерве под один отправленный узел, без оплаты до приёмки." if status == "sent"
+                                    else "использовано в расчёте после приёмки узла."))
                 if match := shipment.get("nf31_match"):
                     if status == "sent":
                         lines.append(f"Из оборотной кассы Цереры зарезервировано {match} ₡ "
@@ -594,6 +614,9 @@ def view(s):
     if earth_spares.KEY in m["cfg"]:
         if key == "mars":
             data["received_earth_spares"] = m["totals"].get("received_earth_spares", 0)
+            if book := m.get(water.KEY):
+                data["water_recovery"] = {"shipped": book["orders"], "arrived": book["arrived"],
+                                          "limit": m["cfg"][water.KEY]["max_orders"]}
             if docket := garden_docket.public(m):
                 data["garden_docket"] = docket
         elif key == "earth":
@@ -638,6 +661,9 @@ def prompt(s):
             data.append(docket["review"] + " Груз и деньги меняет только движок.")
     if "received_earth_spares" in v:
         data.append(f"Белый Сад принял {v['received_earth_spares']} совместимых узлов из конечного земного резерва.")
+    if aid := v.get("water_recovery"):
+        data.append(f"Софинансирование водной службы: отправлено {aid['shipped']} из {aid['limit']}, "
+                    f"принято {aid['arrived']}. Отправка не равна приёмке.")
     if "earth_spares_stock" in v:
         data.append(f"В земном резерве {v['earth_spares_stock']} совместимых тепличных узлов.")
     if (reclaim := v.get("local_reclaim")) is not None:
@@ -718,6 +744,7 @@ def check(s):
         **agroluna.check(s, m),
         **mars_reclaim.check(s, m),
         **earth_spares.check(s, m),
+        **water.check(s, m, ESCROW),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }

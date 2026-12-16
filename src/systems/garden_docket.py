@@ -25,7 +25,7 @@ DECISIONS = {
 }
 
 
-def status(s, m, lane, capacity, closed):
+def status(s, m, lane, capacity, closed, quote):
     st = m["stock"]
     if st["mars_parts"] or any(o["destination"] == "mars" and o["cargo"] == "parts" for o in m["orders"]):
         return "covered"
@@ -39,7 +39,8 @@ def status(s, m, lane, capacity, closed):
     if capacity <= 0:
         return "slots_taken"
     _, _, buyer, _, floor = terms
-    if ledger.balance(s.economic_ledger, buyer) < floor + lane["unit_price"] + lane["freight"]:
+    if (ledger.balance(s.economic_ledger, buyer) < floor + lane["unit_price"] + lane["freight"]
+            and quote(m, s, lane, capacity) is None):
         return "working_floor"
     return "eligible"
 
@@ -48,7 +49,7 @@ def cycle(s, m, lane, day, capacity, closed, quote, dispatch):
     """Repeat the normal quote on this tick; at most one actual order can change."""
     book = m.setdefault(KEY, {"last": None, "review": None})
     review = book["review"]
-    reason = status(s, m, lane, capacity, closed)
+    reason = status(s, m, lane, capacity, closed, quote)
     changed = None
     if review and review["status"] not in TERMINAL and day >= review["deadline"]:
         review.update(status="expired", decided=day)
