@@ -5,7 +5,9 @@ from copy import deepcopy
 from pathlib import Path
 
 from src.core.engine import GameEngine
-from src.systems import citylife, corridor, supply
+import pytest
+
+from src.systems import citylife, corridor, economic_ledger, ration_finance, supply
 from tests.test_corridor import game, play, reload
 from tests.test_season import start
 
@@ -18,9 +20,14 @@ def skip(view):
     return next(a["label"] for a in view["citylife"]["actions"] if a["op"] == "skip")
 
 
-def test_tender_biography_and_delivery_after_save(game):
+@pytest.mark.parametrize(("campaign_id", "backlog"),
+                         [("orbit-ci-1", False), ("orbit-ci-307", True)],
+                         ids=["on-time", "production-delay"])
+def test_tender_biography_and_delivery_after_save(game, campaign_id, backlog):
     api, client, model, _ = game
-    view = start(game)
+    # The second seed accumulates an actual factory backlog in the first
+    # council/production cycle; the first seed accepts the same bid on time.
+    view = start(game, campaign_id=campaign_id)
     memory = next(a for a in view["orbit"]["actions"] if a["op"].startswith("past"))
     view = play(game, memory["label"])
     payment = pick(view, "pay")
@@ -40,19 +47,47 @@ def test_tender_biography_and_delivery_after_save(game):
     assert client.post("/api/action", json={"action": tender["label"]}).get_json()["error"]
 
     view = play(game, skip(view))
-    market = api.engine.state.orbit
-    transit = deepcopy(market)
+    state = api.engine.state
+    market = state.orbit
     assert market["period"] == 1 and market["delivered"] == 0
-    assert market["groups"][market["contract"]["owner"]]["id"] == "NF8"
+    contract = deepcopy(market["contract"])
+    contractor = market["groups"][contract["owner"]]
+    assert contractor["id"] == "NF8"
+    transit = deepcopy(market)
+    prefix = ration_finance.KEY
+    payment_id = f"{prefix}:delivery:{contract['placed']}"
+    escrow_id = f"{prefix}:escrow:{contract['placed']}"
+    assert state.economic_ledger["entries"][escrow_id]["amount"] == contract["payment"]
+    assert payment_id not in state.economic_ledger["entries"]
     assert reload(game)["orbit"] == view["orbit"]
     assert api.engine.state.orbit == transit
     view = play(game, skip(view))
-    market = api.engine.state.orbit
+    state = api.engine.state
+    market = state.orbit
     assert market["period"] == 2
-    assert market["delivered"] == transit["contract"]["qty"]
+    if backlog:
+        assert market["delivered"] == 0
+        assert market["receipts"][-1]["delayed"] and not market["receipts"][-1]["dock_delayed"]
+        assert market["contract"] == {**contract, "delayed": True, "due": market["next"]}
+        assert payment_id not in state.economic_ledger["entries"]
+        assert economic_ledger.balance(state.economic_ledger, ration_finance.ESCROW) == contract["payment"]
+        assert reload(game)["orbit"] == view["orbit"]
+        view = play(game, skip(view))
+        state = api.engine.state
+        market = state.orbit
+        assert market["period"] == 3
+    assert market["delivered"] == contract["qty"]
     assert market["stock"] == 12 + market["delivered"] + market["imports"] - market["used"]
     assert any("семьям" in line for line in market["news"])
+    accounts = deepcopy(state.economic_ledger)
+    settlement = accounts["entries"][payment_id]
+    assert settlement["amount"] == contract["payment"]
+    assert settlement["payer"] == ration_finance.ESCROW
+    assert settlement["payee"] == ration_finance.account_for(contractor)
+    assert economic_ledger.reconcile(accounts)
     assert reload(game)["orbit"] == view["orbit"]
+    assert api.engine.state.economic_ledger == accounts
+    model.generate.assert_not_called()
 
 
 def test_ration_checkout_counts_each_success_and_rejects_sold_out(game):
