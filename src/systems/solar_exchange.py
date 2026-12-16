@@ -8,6 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
+from . import mars_material_recovery as materials
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water
 
 KEY = "solar_exchange"
@@ -97,6 +98,7 @@ def install(state, spec, routes, zones, day):
     mars_reclaim.install(state, m)
     earth_spares.install(state, m)
     water.install(m)
+    materials.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -263,6 +265,8 @@ def production(s, m, day):
         if m["totals"]["used_mars_parts"] % 2 == 0:
             stock["mars_scrap"] += 1
             amount(m, "recovered_mars_scrap", 1)
+        else:
+            materials.scrap(m, amount)
     stock["mars_food"] += crop
     amount(m, "made_mars_food", crop)
     for key in ("mars", "belt"):
@@ -330,6 +334,7 @@ def open_day(s, day):
         reserve_used = m.get(restart.KEY, {}).get("used", 0)
         lunar_crop = agroluna.cycle(s, m, day, moment(day), amount)
         prior_rebuilds = m["totals"].get("refurbished_mars_parts", 0)
+        certified = materials.certify(m, day, amount)
         crop, parts, ration_receipt = production(s, m, day)
         remanufacture = m["totals"].get("refurbished_mars_parts", 0) - prior_rebuilds
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
@@ -400,6 +405,11 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        # Ordinary shipments and local refurbishment go first.
+        if materials.start(s, m, day, moment(day)):
+            report["mars_materials_started"] = True
+        if certified:
+            report["mars_materials_certified"] = True
         if docket_event:
             report["garden_docket"] = docket_event
         if lunar_crop is not None:
@@ -527,6 +537,10 @@ def feed(s):
                 lines.append(garden_docket.DECISIONS[docket["decision"]])
         if key == "mars" and (rem := report.get("mars_refurbish_paid")):
             lines.append(f"Белый Сад: из одного местного возвратного узла восстановлена оснастка теплиц; оплачено {rem} ₡.")
+        if key == "mars" and report.get("mars_materials_certified"):
+            lines.append("Белый Сад: испытания пройдены, один тепличный узел из списанных корпусов принят.")
+        if key == "mars" and report.get("mars_materials_started"):
+            lines.append("Белый Сад: начата оплаченная переработка списанных корпусов; готового узла ещё нет.")
         if key == "belt" and report.get("restart_meals"):
             lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
         port_share = report.get("freight_dividend", {}).get(key, {})
@@ -625,6 +639,8 @@ def view(s):
         done = m["totals"].get("refurbished_mars_parts", 0)
         data["local_reclaim"] = {"restored": done, "cost_per_repair": reclaim["cost"],
                                  "paid": done * reclaim["cost"], "cores": m["stock"]["mars_scrap"]}
+    if key == "mars" and (contract := materials.public(m)) is not None:
+        data["material_recovery"] = contract
     sector = minerals.overview(m)
     if sector and key == "belt":
         data["minerals"] = sector
@@ -669,6 +685,11 @@ def prompt(s):
     if (reclaim := v.get("local_reclaim")) is not None:
         data.append(f"Белый Сад: восстановлено оснасток из местных узлов {reclaim['restored']}; "
                     f"всего оплачено {reclaim['paid']} ₡; пригодных к переработке узлов на складе {reclaim['cores']}.")
+    if (contract := v.get("material_recovery")) is not None:
+        data.append(f"Белый Сад: списанных корпусов {contract['discarded_cores']}; "
+                    f"узлов после сертификации {contract['certified']}.")
+        if contract["inspection_day"] is not None:
+            data.append(f"Испытание партии в день {contract['inspection_day']}, узел пока не принят.")
     if "minerals" in v:
         x = v["minerals"]
         data.append(f"Руда Цереры: на складе {x['ore_in_stock']}, в пути {x['inbound_ore']}; лом на складе {x['scrap_in_stock']}.")
@@ -697,7 +718,7 @@ def check(s):
         "mars_food": opening["mars_food"] + g("made_mars_food",0) - g("eaten_mars_food",0) - g("sent_mars_food",0) - g("sold_mars_food",0),
         "belt_food": opening["belt_food"] + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
         "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sent_belt_farm_kits",0) - g("sold_belt_parts",0),
-        "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) + g("refurbished_mars_parts",0) - g("used_mars_parts",0),
+        "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) + g("refurbished_mars_parts",0) + g("remade_mars_parts",0) - g("used_mars_parts",0),
         "moon_parts": opening["moon_parts"] + g("received_moon_parts",0) - g("used_moon_parts",0),
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
         "belt_scrap": opening["belt_scrap"] + g("received_belt_scrap",0) - g("used_scrap",0),
@@ -745,6 +766,7 @@ def check(s):
         **mars_reclaim.check(s, m),
         **earth_spares.check(s, m),
         **water.check(s, m, ESCROW),
+        **materials.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }

@@ -1949,6 +1949,14 @@ async function renderWorldPanel(container) {
                 line('Резерв водной службы · отправлено ' + aid.shipped + ' из ' + aid.limit
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
+            if (trade.material_recovery) {
+                const materials = trade.material_recovery;
+                line('Переплавка Белого Сада · списанных корпусов: ' + materials.discarded_cores
+                    + ' · принято узлов после испытаний: ' + materials.certified + '.');
+                if (Number.isInteger(materials.inspection_day)) {
+                    line('Партия на испытаниях до дня ' + materials.inspection_day + '. На складе её ещё нет.');
+                }
+            }
             for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || []), ...(data.garden_proposals || [])]) {
                 const button = document.createElement('button');
                 button.type = 'button';
