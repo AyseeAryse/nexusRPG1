@@ -57,6 +57,8 @@ def shape(s, key, original):
         else:   # local household backup
             config["emergency_cost"] = values["emergency_cost"]
     elif key == "solar":
+        if values.get("freight_tender"):
+            config["freight_tender"] = deepcopy(values["freight_tender"])
         for actor, account in config["operating_accounts"].items():
             config["accounts"][account]["opening"] = values["operator_opening"][actor]
         for lane in config["lanes"]:
