@@ -99,3 +99,83 @@ def test_nf31_is_opt_in_and_saved_profile_does_not_change_on_reload(game, monkey
     api.engine = type(api.engine)(**paths)
     assert client.post("/api/load",json={"slot_name":"nf31-standard"}).get_json()["success"]
     assert agroluna.KEY not in api.engine.state.solar_exchange
+
+
+def test_ceres_matches_farm_cash_only_against_a_real_kit_and_a_free_slot(game, monkeypatch):
+    from src.systems import economy_audit, freight_dividend
+
+    monkeypatch.setenv("NEXUS_AGROLUNA_PILOT", "1")
+    api, client, s, _ = standard(game)
+    step(api.engine, 90)
+    m, j = s.solar_exchange, s.economic_ledger
+    cfg, state = m["cfg"], m[agroluna.KEY]
+    day = m["epoch"] + 120
+    today = trade.moment(day)
+    state["opened"] = day
+    m["opening"]["moon_farm_kits"] = m["stock"]["moon_farm_kits"] = 0
+    ops = cfg["operating_accounts"]["belt"]
+    lane = next(lane for lane in cfg["lanes"] if lane["cargo"] == "farm_kits")
+    ledger.open_account(j, "fixture:past_expenses", 0, "Before this test contract")
+    floor = 2 * cfg[agroluna.KEY]["cost"]
+    farm_before = floor + 3200
+    ledger.transfer(j, "fixture:prior", agroluna.FARM, "fixture:past_expenses",
+                    ledger.balance(j, agroluna.FARM) - farm_before, today, "Past costs", "fixture")
+    assert m["stock"]["belt_parts"] > 2
+    original_cap = cfg[agroluna.KEY]["reserve_contract"]["limit"]
+    m["belt_unfed"] = 0
+    assert trade.shipment_quote(m, s, lane, 1) is None
+    m["belt_unfed"] = 6
+    assert trade.shipment_quote(m, s, lane, 0) is None
+    quote = trade.shipment_quote(m, s, lane, 1)
+    assert quote["qty"] == 1
+    grant = quote["nf31_match"]
+    assert grant == quote["unit_price"] + lane["freight"] - 3200
+    cfg[agroluna.KEY]["reserve_contract"]["limit"] = grant - 1
+    assert trade.shipment_quote(m, s, lane, 1) is None
+    cfg[agroluna.KEY]["reserve_contract"]["limit"] = original_cap
+    route = lane["route"]
+    m["wear"][route] = cfg["maintenance"][route]["wear_limit"]
+    assert trade.shipment_quote(m, s, lane, 1) is None
+    m["wear"][route] = 0
+    escrow_before, belt_before = ledger.balance(j, trade.ESCROW), ledger.balance(j, ops)
+    protected = freight_dividend.protected_cash(m)
+    hold_back = belt_before - protected - grant + 1
+    assert hold_back >= 1
+    ledger.transfer(j, "fixture:belt-deposit", ops, "fixture:past_expenses",
+                    hold_back, today, "Existing commitment", "fixture")
+    assert trade.shipment_quote(m, s, lane, 1) is None
+    ledger.transfer(j, "fixture:belt-credit-cure", "fixture:past_expenses", ops,
+                    1, today, "One credit released", "fixture")
+    assert trade.shipment_quote(m, s, lane, 1)["nf31_match"] == grant
+    if hold_back > 1:
+        ledger.transfer(j, "fixture:belt-restored", "fixture:past_expenses", ops,
+                        hold_back - 1, today, "Unrelated commitment settled", "fixture")
+    parts_before = m["stock"]["belt_parts"]
+    order = trade.dispatch(m, s, lane, day, 1)
+    ref = order["id"]
+    assert state["committed"] == grant
+    assert ledger.balance(j, agroluna.FARM) == floor
+    assert ledger.balance(j, trade.ESCROW) == escrow_before + grant + 3200
+    assert ledger.balance(j, ops) == belt_before - grant
+    assert m["stock"]["belt_parts"] == parts_before - 1
+    assert not m["stock"]["moon_farm_kits"] and ref + ":value" not in j["entries"]
+    assert trade.shipment_quote(m, s, lane, 1) is None
+    assert economy_audit.inspect(s)["balanced"]
+    public = trade.public_order(order)
+    assert public["nf31_match"] == grant
+    assert "nf31_funder" not in public
+    assert client.post("/api/save", json={"slot_name":"nf31-compact-at-sea"}).get_json()["success"]
+    step(api.engine, 179)
+    first = deepcopy((api.engine.state.solar_exchange, api.engine.state.economic_ledger))
+    assert ref + ":value" not in first[1]["entries"]
+    step(api.engine, 1)
+    end = deepcopy((api.engine.state.solar_exchange, api.engine.state.economic_ledger))
+    entries = end[1]["entries"]
+    assert entries[ref + ":value"]["minute"] == trade.moment(order["due"])
+    assert entries[ref + ":value"]["amount"] + entries[ref + ":freight"]["amount"] - grant == 3200
+    assert end[0]["totals"]["received_moon_farm_kits"] == 1
+    assert economy_audit.inspect(api.engine.state)["balanced"]
+    assert client.post("/api/load", json={"slot_name":"nf31-compact-at-sea"}).get_json()["success"]
+    for days in (20, 80, 80):
+        step(api.engine, days)
+    assert (api.engine.state.solar_exchange, api.engine.state.economic_ledger) == end
