@@ -95,6 +95,26 @@ def settle_shipment(state, progress, shipment):
                                              "credits": quote["price"], "payment_id": payment["id"]})
 
 
+def voluntary_quote(state):
+    """Playtest: the current gap for one planned repair, not an allocation of power."""
+    p = state.citylife.get(KEY)
+    if not p or charter_budget.public_sponsors(state) is None:
+        return 0
+    return max(0, p["repair_unit_cost"] - ledger.balance(state.economic_ledger, MAINTENANCE))
+
+
+def accept_voluntary_funds(state, incident_id, quote, minute):
+    event = f"{KEY}:voluntary:{incident_id}"
+    j = state.economic_ledger
+    if (event in j["entries"] or type(quote) is not int or quote <= 0
+            or quote != voluntary_quote(state) or state.character["credits"] < quote):
+        return False
+    ledger.transfer(j, event, "player", MAINTENANCE, quote, minute,
+                    "Добровольный целевой взнос на плановый ремонт L-01",
+                    "L01:voluntary-no-authority", wallet=state.character)
+    return True
+
+
 def repair(state, requested, minute, block):
     """Settle actual recoveries, bounded by the cash of their own programme."""
     p = state.citylife.get(KEY)

@@ -397,6 +397,12 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
                 # Record only an incident the player encountered; the world's
                 # public board remains correct for all other districts.
                 from . import continuity
+                if old.get("subject") == "filters" and old.get("audit"):
+                    from . import charter_budget
+                    sums = charter_budget.public_sponsors(state)
+                    if sums is not None:
+                        receipt += (f" Ответ на запрос: получено {sums['paid']} из {sums['assessed']} ₡ "
+                                    f"целевых взносов; просрочка {sums['arrears']} ₡.")
                 if old.get("subject") == "filters" and old.get("choice") and filter_ledger and filter_ledger["reports"]:
                     latest = filter_ledger["reports"][-1]
                     if latest["block"] == block:
