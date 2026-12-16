@@ -1944,6 +1944,11 @@ async function renderWorldPanel(container) {
                 if (docket.review) line(docket.review);
                 if (Number.isInteger(docket.deadline)) line('Предложения принимают до дня ' + docket.deadline + '.');
             }
+            if (trade.water_recovery) {
+                const aid = trade.water_recovery;
+                line('Резерв водной службы · отправлено ' + aid.shipped + ' из ' + aid.limit
+                    + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
+            }
             for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || []), ...(data.garden_proposals || [])]) {
                 const button = document.createElement('button');
                 button.type = 'button';
