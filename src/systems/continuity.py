@@ -6,7 +6,7 @@ Save compact career facts separately from the narrator's conversation window.
 
 from src.content.work_cases import CASES
 
-from . import civil_role, households, supply
+from . import civil_role, households, local_payroll, supply
 
 DAY = 1440
 GRACE = 5
@@ -41,7 +41,8 @@ def close_case(state, day, choice=None):
     result = text[2 if team else 4]
     msg = f"{title} · {actor}. {result}"
     if choice == "premium":
-        state.character["credits"] += 60
+        if not state.citylife.get(local_payroll.KEY):
+            state.character["credits"] += 60
         season = season_today(state)
         if season:
             season["income"] += 60
@@ -219,6 +220,7 @@ def scene(state, zone, here, present, rows, now, day, prefix):
             "Смена доступна по адресу договора. Для перехода на другое место сначала уволься."
         )
         return out
+    payroll = local_payroll.employer(state, zone["key"], index)
     case = job.get("case")
     if case:
         content = CASES[case["site"]]
@@ -226,7 +228,10 @@ def scene(state, zone, here, present, rows, now, day, prefix):
         out["case"] = f"{content[0]} До решения смены {left // 60} ч {left % 60} мин."
         if left >= 60:
             offer("queue", content[1] + " · к очереди −2 при расчёте", 60)
-            offer("premium", content[3] + " · +60 ₡ · к очереди +2 при расчёте", 60)
+            if local_payroll.can_pay(state, payroll, 60):
+                offer("premium", content[3] + " · +60 ₡ · к очереди +2 при расчёте", 60)
+            else:
+                out["advice"].append("Подрядчик не подтвердил бюджет премиального заказа.")
     if not job.get("cover"):
         out["advice"].append(
             "Друг с этого предприятия может один раз продлить срок на 3 суток."
@@ -244,7 +249,12 @@ def scene(state, zone, here, present, rows, now, day, prefix):
             + min(skill, 5) * 3
             + households.bonus(state, zone, index)
         )
-        offer("shift", f"Смена · {site['name']} · день {today} · {pay} ₡", 480, pay=pay)
+        if local_payroll.can_pay(state, payroll, pay):
+            offer("shift", f"Смена · {site['name']} · день {today} · {pay} ₡", 480, pay=pay)
+        else:
+            out["advice"].append("Оплачиваемая смена недоступна: подрядчик сохранил резерв на ближайшую поставку.")
+            if "downtime" not in job:
+                offer("downtime", "Зафиксировать простой работодателя · +1 сутки к сроку", 10, pay=pay)
     else:
         out["advice"].append(
             "Полная смена сегодня уже оплачена."
@@ -259,12 +269,27 @@ def scene(state, zone, here, present, rows, now, day, prefix):
     return out
 
 
-def act(state, zone, day, rows, option, add_xp):
-    if civil_role.supervised_child(state) and option["op"] in {"hire", "shift", "queue", "premium", "reconcile"}:
+def act(state, zone, day, rows, option, add_xp, *, minute=None):
+    if civil_role.supervised_child(state) and option["op"] in {"hire", "shift", "queue", "premium", "reconcile", "downtime"}:
         return None
     mem = state.citylife
     job = mem.get("career")
     op, name = option["op"], option["who"]
+    if op in ("shift", "premium"):
+        payroll = local_payroll.employer(state, zone["key"], job["index"])
+        if payroll and (minute is None or not local_payroll.fund(
+                state, payroll, option["pay"] if op == "shift" else 60, minute, op)):
+            return None
+    if op == "downtime":
+        payroll = local_payroll.employer(state, zone["key"], job["index"])
+        if not payroll or "downtime" in job or local_payroll.can_pay(state, payroll, option["pay"]):
+            return None
+        job["downtime"] = day
+        job["due"] += 1
+        msg = "На месте подтверждён простой участка. Срок договора продлён на сутки один раз; смены и выплаты нет."
+        record(state, day, msg, "employer_downtime")
+        mem["notice"] = msg
+        return msg, option["minutes"]
     if op in ("queue", "premium"):
         return close_case(state, day, op), option["minutes"]
     if op == "resign":
@@ -297,7 +322,8 @@ def act(state, zone, day, rows, option, add_xp):
         msg = f"{address} · договор подписан. Хотя бы одна смена каждые пять суток до 08:00."
     elif op == "shift":
         pay = option["pay"]
-        state.character["credits"] += pay
+        if not mem.get(local_payroll.KEY):
+            state.character["credits"] += pay
         season = season_today(state)
         if season:
             season["income"] += pay

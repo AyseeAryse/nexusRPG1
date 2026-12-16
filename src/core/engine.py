@@ -27,7 +27,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems import ceres_treasury, civic_shift, economic_scale, mineral_market, public_accounts
-from src.systems import district_incidents, lunar_filters, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import local_payroll, district_incidents, lunar_filters, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -680,7 +680,10 @@ class GameEngine:
             if self.state.corridor:
                 self.state.corridor["revision"] += 1
             self.state.conversation_history.append({"role": "user", "content": action.strip()})
-            return {"immediate": self._finish_timed_action(action.strip(), *result)}
+            settled = self._finish_timed_action(action.strip(), *result)
+            if local_payroll.settle(self.state, self._campaign_minute()):
+                settled["game_state"] = self._get_client_state()
+            return {"immediate": settled}
 
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
