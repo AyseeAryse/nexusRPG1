@@ -1,5 +1,6 @@
 """Recurring, bounded appropriations for the existing polar charter."""
 from copy import deepcopy
+from hashlib import sha256
 
 from . import economic_ledger as ledger
 
@@ -21,6 +22,15 @@ def install(state, cfg, first_day):
                 or any(type(terms[k]) is not int or terms[k] <= 0
                        for k in ("opening", "installment", "term"))):
             raise ValueError("Invalid L-01 sponsor appropriation")
+    review = cfg.get("sponsor_review")
+    review_until = None
+    if review is not None:
+        days, bp = review["days"], review["chance_bp"]
+        if type(days) is not int or days <= 0 or type(bp) is not int or not 0 <= bp <= 10_000:
+            raise ValueError("Invalid L-01 sponsor review terms")
+        draw = int.from_bytes(sha256(f"l01-review-v1:{state.id}".encode()).digest()[:8], "big")
+        if sponsors and draw % 10_000 < bp:
+            review_until = first_day + days
     if sponsors:
         j = ledger.book(state)
         for actor, terms in sorted(sponsors.items()):
@@ -29,6 +39,8 @@ def install(state, cfg, first_day):
         "policy": deepcopy(cfg), "next_day": first_day + period, "serial": 0,
         "calls": {}, "mandate": None, "proceedings": {}, "amount": amount,
     }
+    if review_until is not None:
+        state.citylife[KEY]["sponsor_review_until"] = review_until
 
 
 def sponsor_account(actor):
@@ -41,21 +53,25 @@ def _apply_sponsors(c, journal, serial, due, maintenance):
         return []
     public = c.setdefault("sponsor_totals", {"assessed": 0, "paid": 0, "arrears": 0})
     outcomes = []
+    pending = _pending(c)
     for actor, terms in sorted(sponsors.items()):
         if serial > terms["term"]:
             continue
         amount = terms["installment"]
         origin = sponsor_account(actor)
         event = f"{KEY}:sponsor:{actor}:{serial}"
-        paid = int(ledger.balance(journal, origin) >= amount) * amount
+        on_hold = _review_blocks_payment(c, due)
+        paid = amount if not on_hold and ledger.balance(journal, origin) >= amount else 0
         if paid:
             ledger.transfer(journal, event, origin, maintenance, paid, due * DAY + 480,
                             f"Взнос {actor} на обслуживание L-01", SPONSOR_REF)
         c["calls"][event] = {"due": due, "amount": amount, "paid": paid,
-                             "reason": "paid" if paid else "insufficient"}
+                             "reason": "paid" if paid else "review" if on_hold else "insufficient"}
         public["assessed"] += amount
         public["paid"] += paid
         public["arrears"] += amount - paid
+        if not paid:
+            pending.append(event)
         outcomes.append(bool(paid))
     return outcomes
 
@@ -67,14 +83,58 @@ def public_sponsors(state):
     return dict(c.get("sponsor_totals", {"assessed": 0, "paid": 0, "arrears": 0}))
 
 
-def contributions(state, day, treasury, maintenance):
+def _review_blocks_payment(c, day):
+    return day < c.get("sponsor_review_until", day)
+
+
+def _pending(c):
+    # A save created before late settlement did not maintain a queue.
+    if "sponsor_due" not in c:
+        prefix = f"{KEY}:sponsor:"
+        c["sponsor_due"] = sorted(
+            (key for key, row in c["calls"].items() if key.startswith(prefix) and not row["paid"]),
+            key=lambda key: (c["calls"][key]["due"], key),
+        )
+    return c["sponsor_due"]
+
+
+def _settle_due(c, journal, maintenance, day):
+    """Use existing earmarked liquidity only, paying each actor's oldest dues first."""
+    if not c["policy"].get("sponsors") or _review_blocks_payment(c, day):
+        return 0
+    pending = _pending(c)
+    kept = []
+    repaid = 0
+    for event in pending:
+        row = c["calls"][event]
+        actor = event.split(":")[2]
+        origin = sponsor_account(actor)
+        amount = row["amount"]
+        if row["due"] >= day or ledger.balance(journal, origin) < amount:
+            kept.append(event)
+            continue
+        ledger.transfer(journal, event, origin, maintenance, amount, day * DAY + 480,
+                        f"Погашение просроченного взноса {actor} на L-01", SPONSOR_REF)
+        row.update(paid=amount, reason="paid_late", settled_day=day)
+        repaid += amount
+    pending[:] = kept
+    if repaid:
+        public = c["sponsor_totals"]
+        public["paid"] += repaid
+        public["arrears"] -= repaid
+    return repaid
+
+
+def contributions(state, day, treasury, maintenance, *, track_cures=False):
     c = state.citylife.get(KEY)
     if not c:
-        return []
+        return ([], 0) if track_cures else []
     out = []
+    repaid = 0
     j = state.economic_ledger
     while c["next_day"] <= day:
         due = c["next_day"]
+        repaid += _settle_due(c, j, maintenance, due)
         c["next_day"] += c["policy"]["interval_days"]
         c["serial"] += 1
         serial = c["serial"]
@@ -90,7 +150,8 @@ def contributions(state, day, treasury, maintenance):
                             "Периодический взнос подписанта на обслуживание", "WB-088:polar-appropriation")
         out.append(paid)
         out.extend(_apply_sponsors(c, j, serial, due, maintenance))
-    return out
+    repaid += _settle_due(c, j, maintenance, day)
+    return (out, repaid) if track_cures else out
 
 
 def issue(state, *, day, contract_paid, available, needed):

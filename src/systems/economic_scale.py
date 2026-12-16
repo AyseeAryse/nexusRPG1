@@ -51,6 +51,8 @@ def shape(s, key, original):
             config["charter_cycle"]["amount"] = values["charter_assessment"]
             if values.get("maintenance_sponsors"):
                 config["charter_cycle"]["sponsors"] = deepcopy(values["maintenance_sponsors"])
+            if values.get("sponsor_review"):
+                config["charter_cycle"]["sponsor_review"] = deepcopy(values["sponsor_review"])
             config["charter_cycle"]["emergency"]["cap"] = values["emergency_cap"]
         else:   # local household backup
             config["emergency_cost"] = values["emergency_cost"]
