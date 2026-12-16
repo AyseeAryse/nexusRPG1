@@ -10,6 +10,7 @@
     "paid_shifts_month": 24
   },
   "regional_work": {
+    "civic_shift": {"city": "Станция Церера-Прайм", "zone": "prod", "min_skill": 2, "minutes": 480},
     "slot_cost": 72,
     "period_limit": 8,
     "site_limit": 2,

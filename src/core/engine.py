@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import ceres_treasury, economic_scale, mineral_market, public_accounts
+from src.systems import ceres_treasury, civic_shift, economic_scale, mineral_market, public_accounts
 from src.systems import district_incidents, lunar_filters, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
@@ -586,6 +586,9 @@ class GameEngine:
         cofund = ceres_treasury.route(self, action.strip())
         if cofund is not None:
             return {"immediate": cofund}
+        shift = civic_shift.route(self, action.strip())
+        if shift is not None:
+            return {"immediate": shift}
         budget_read = public_accounts.route(self, action.strip())
         if budget_read is not None:
             return {"immediate": budget_read}
@@ -1143,6 +1146,7 @@ class GameEngine:
         cargo_news = market_network.feed(self.state)
         if cargo_news:
             parts.append("Подтверждённый грузовой бюллетень: " + cargo_news[-1]["text"])
+        parts.extend(civic_shift.note(civic_shift.view(self)))
         regional = households.regional_feed(self.state)
         if regional:
             parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])

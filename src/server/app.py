@@ -9,7 +9,7 @@ from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
 from src.world.location import merge_location, planet_arrival
-from src.systems import economic_scale, public_accounts
+from src.systems import civic_shift, economic_scale, public_accounts
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
@@ -805,6 +805,7 @@ def api_world():
         "public_accounts_available": public_accounts.available(engine.state),
         "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
         "regional_news": households.regional_feed(engine.state),
+        "civic_shift": civic_shift.view(engine),
         "news_history": engine.state.world_sim.news_history[-5:],
         "price_modifier": engine.state.world_sim.price_modifier,
         "instability": engine.state.world_sim.instability,

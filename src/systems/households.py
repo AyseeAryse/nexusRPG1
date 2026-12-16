@@ -328,6 +328,8 @@ def regional_orders(state, catalog, block):
             if result["used"] or result["released"]:
                 note += (f"Закрыто дополнительных смен: {result['used']}, оплата {result['paid']} ₡; "
                          f"не использовано смен: {result['released']}. ")
+            if result.get("contractor_shifts"):
+                note += "Одну из этих смен закрыл зарегистрированный подрядчик. "
             if slots:
                 note += f"{title}: резерв под дополнительные смены на пять суток: {slots}."
             elif funded:
