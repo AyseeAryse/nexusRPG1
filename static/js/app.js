@@ -1973,7 +1973,23 @@ async function renderWorldPanel(container) {
                     line('Просрочка: казна ' + budget.public_arrears + ' ₡ · участки ' + budget.assessed_site_dues + ' ₡');
                 }
                 const statuses = {survey:'в разведке', proved:'запас подтверждён', operating:'введён', barren:'запас не подтвердился'};
-                for (const project of budget.program) line(project.name + ': ' + statuses[project.status]);
+                if (budget.cofund) {
+                    const terms = budget.cofund;
+                    line('Разведка «' + terms.name + '»: казна выделяет ' + terms.public_share + ' ₡, не хватает ' + terms.gap + ' ₡.');
+                    line('Взнос безвозвратный. Не даёт права на участок и не гарантирует добычу.');
+                    for (const offer of data.ceres_offers || []) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'world-action';
+                        button.textContent = offer.title;
+                        button.onclick = () => sendAction(offer.action, offer.title);
+                        card.append(button);
+                    }
+                }
+                for (const project of budget.program) {
+                    line(project.name + ': ' + statuses[project.status] +
+                         (project.patron_share ? ' · частный взнос ' + project.patron_share + ' ₡' : ''));
+                }
             }
             if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
             for (const ship of trade.in_transit || []) {

@@ -161,3 +161,127 @@ def test_no_solvent_buyer_means_suspension_not_debt_forgiveness(game):
     assert r["suspended"] and r["fee_arrears"] == 2 * t["cfg"]["site_fee"]
     assert "owner" not in r and r["remaining"] == site["reserve"]
     assert t["assets"] == 0 and not any(o["site"] == site["id"] for o in v["orders"])
+
+
+def test_ceres_patron_pays_only_posted_gap_and_saves_failed_survey(game):
+    from copy import deepcopy
+
+    from tests.test_economic_scale import standard
+
+    api, client, s, _ = standard(game)
+    e = api.engine
+    m = s.solar_exchange
+    v = m[minerals.KEY]
+    t = budget.state(m)
+    m["opening"]["belt_ore"] = m["stock"]["belt_ore"] = 9
+    v["paused_sites"] = ["rim_cut", "survey_spur"]
+    t["cfg"]["policy"] = "reserve"
+    p = t["cfg"]["prospects"][0]
+    t["cfg"]["prospects"] = [p]
+    # Same world and known geological outcome in both playthroughs.
+    s.id = next(f"patron-test-{i}" for i in range(150) if budget.geology(f"patron-test-{i}", p) < p["viable_lots"])
+    step(e, 750)
+    local(e, "deck")
+    assert not t["program"] and t["last_deferral"] == "reserve"
+    assert not client.get("/api/world").get_json()["ceres_offers"]
+    t["cfg"]["policy"] = "invest"
+    j = s.economic_ledger
+    amount = ledger.balance(j, budget.FUND) - t["cfg"]["reserve"] - 2 * t["cfg"]["common_service"] - 10000
+    assert amount > 0
+    ledger.transfer(j, "test:prior-spending", budget.FUND, budget.SERVICES, amount, e._campaign_minute(), "Архивный платёж", "test")
+    t["services"] += amount
+    step(e, m["cfg"]["cycle_days"])
+    assert not t["program"] and t["last_deferral"] == "funding"
+    public = client.get("/api/world").get_json()
+    terms = public["solar_trade"]["treasury"]["cofund"]
+    assert terms["name"] == p["label"] and terms["gap"] > 50000
+    assert terms["public_share"] + terms["gap"] == p["survey_cost"]
+    print("split survey", p["survey_cost"], terms["public_share"], terms["gap"])
+    assert not public["ceres_offers"], "ordinary resident sees the financing need but cannot spend unavailable cash"
+    assert "не хватает" in e._build_system_prompt("Смотрю условия разведки")
+    assert all(account not in repr(public) for account in (budget.SURVEY, budget.SPONSOR, budget.WALLET))
+    # Use the declared start-up scale of a self-made tech mogul. Its origin
+    # still grants no public or industrial partnership signature.
+    s.character.update(origin="ORIGIN_EARTH_TECH_MOGUL", credits=500000, age=32)
+    assert not client.get("/api/world").get_json()["ceres_offers"]  # the trade decks only publish the terms
+    local(e, "prod")
+    option, = client.get("/api/world").get_json()["ceres_offers"]
+    action = option["action"]
+    assert "безвозвратно" in option["title"]
+    assert client.post("/api/save", json={"slot_name":"ceres-pre-quote"}).get_json()["success"]
+
+    def act(cmd=action, streamed=True):
+        path = "/api/action/stream" if streamed else "/api/action"
+        return client.post(path, json={"action":cmd}).get_json()
+
+    def restore(slot="ceres-pre-quote"):
+        assert client.post("/api/load", json={"slot_name":slot}).get_json()["success"]
+        st = e.state
+        return st, st.solar_exchange, budget.state(st.solar_exchange), st.economic_ledger
+
+    for mode in ("minor", "remote", "reserve", "cash", "late", "quote_jump", "royalty_change"):
+        s, m, t, j = restore()
+        if mode == "minor":
+            s.character["age"] = 17
+        elif mode == "remote":
+            local(e, "farm")
+        elif mode == "reserve":
+            t["cfg"]["policy"] = "reserve"
+        elif mode == "cash":
+            s.character["credits"] = terms["gap"] - 1
+        elif mode == "late":
+            e._advance_time((m["last_day"] + 1) * 1440 + 480 - e._campaign_minute() - 30)
+        elif mode == "quote_jump":
+            t["cfg"]["common_service"] += 1
+        else:
+            row = m[minerals.KEY]["cfg"]["sites"][0]
+            ledger.transfer(j, "test:late-royalty", row["account"], budget.FUND, 1, e._campaign_minute(),
+                            "Роялти с принятой партии", "test")
+            t["royalties"] += 1
+        before = deepcopy((j, s.character, t))
+        assert "error" in act()
+        assert (j, s.character, t) == before
+
+    s, m, t, j = restore()
+    step(e, 121)
+    assert not t["program"], "the board waits for no player; no funds means no survey"
+    assert s.character["credits"] == 500000
+
+    s, m, t, j = restore()
+    stock = deepcopy(m["stock"])
+    partner = ledger.balance(j, budget.SPONSOR)
+    assert "не даёт прав" in act()["narrative"]
+    assert s.character["credits"] == 500000 - terms["gap"]
+    record = t["program"][p["id"]]
+    assert record["status"] == "survey" and record["patron_share"] == terms["gap"]
+    assert m["stock"] == stock and p["id"] not in m[minerals.KEY]["sites"]
+    assert ledger.balance(j, budget.FUND) == t["cfg"]["reserve"] + t["arrears"] + t["cfg"]["common_service"]
+    assert budget.SURVEY == j["entries"][f"ceres:survey:{p['id']}:patron"]["payee"]
+    assert ledger.balance(j, budget.SURVEY) == p["survey_cost"]
+    assert ledger.balance(j, budget.SPONSOR) == partner
+    assert t["survey_spend"] == terms["public_share"] and ledger.reconcile(j)
+    assert any("целевого взноса" in x["text"] for x in client.get("/api/world").get_json()["solar_news"])
+    assert client.post("/api/save", json={"slot_name":"ceres-funded"}).get_json()["success"]
+    step(e, 121)
+    after = snap(e)
+    assert t["program"][p["id"]]["status"] == "barren"
+    assert p["id"] not in m[minerals.KEY]["sites"]
+    s, m, t, j = restore("ceres-funded")
+    assert "error" in act(streamed=False)
+    assert s.character["credits"] == 500000 - terms["gap"]
+    step(e, 40); step(e, 81)
+    assert snap(e) == after
+
+    # Funding a viable deposit still buys only geological work. The independent
+    # partnership puts up new commissioning cash; the hero does not own ore.
+    s, m, t, j = restore()
+    s.id = next(f"patron-viable-{i}" for i in range(150)
+                if budget.geology(f"patron-viable-{i}", p) >= p["viable_lots"])
+    assert "не даёт прав" in act()["narrative"]
+    step(e, 121)
+    assert t["program"][p["id"]]["status"] == "operating"
+    assert j["entries"][f"ceres:survey:{p['id']}:commission"]["payer"] == budget.SPONSOR
+    site = next(site for site in m[minerals.KEY]["cfg"]["sites"] if site["id"] == p["id"])
+    assert site["account"] == budget.SPONSOR
+    assert site["reserve"] == budget.geology(s.id, p)
+    assert s.character["credits"] == 500000 - terms["gap"]
