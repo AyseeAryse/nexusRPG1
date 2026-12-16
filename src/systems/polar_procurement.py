@@ -106,7 +106,8 @@ def repair(state, requested, minute, block):
         return p["repair_orders"][event]["funded"]
     j = state.economic_ledger
     unit = p["repair_unit_cost"]
-    assessments = charter_budget.contributions(state, day, TREASURY, MAINTENANCE)
+    assessments, cured = charter_budget.contributions(
+        state, day, TREASURY, MAINTENANCE, track_cures=True)
     needed = max(0, requested * unit - ledger.balance(j, MAINTENANCE))
     free = ledger.balance(j, FREIGHT) if p["contract"]["state"] == "paid" else 0
     c = state.citylife.get(charter_budget.KEY)
@@ -125,4 +126,6 @@ def repair(state, requested, minute, block):
     p["repair_orders"][event] = {"minute": minute, "requested": requested, "funded": funded,
                                  "cost": funded * unit, "received_assessments": sum(assessments),
                                  "missed_assessments": assessments.count(False), "reallocated": moved}
+    if cured:
+        p["repair_orders"][event]["charter_arrears_paid"] = cured
     return funded

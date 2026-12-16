@@ -116,6 +116,8 @@ def settle(s, day, block, content=None, extra_shift=False):
     funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
     if funding.get("missed_assessments"):
         row["missed_assessments"] = funding["missed_assessments"]
+    if funding.get("charter_arrears_paid"):
+        row["charter_arrears_paid"] = funding["charter_arrears_paid"]
     if funding.get("reallocated"):
         row["charter_reallocation"] = True
     if requested > feasible:
@@ -149,6 +151,9 @@ def report(row):
         text.append(f"Плановое обслуживание: в резерв поступило {row['maintenance_paid']} ₡; долг {row['maintenance_arrears']} ₡.")
     if row.get("missed_assessments"):
         text.append(f"Взносов по хартии не поступило вовремя: {row['missed_assessments']}.")
+    if row.get("charter_arrears_paid"):
+        text.append(f"Подписанты погасили просроченные целевые взносы: {row['charter_arrears_paid']} ₡. "
+                    "Деньги зачислены на обслуживание, не на фрахт.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
     if row.get("missing_repair_inputs"):
@@ -186,6 +191,9 @@ def prompt(s):
     rows = [SOURCE + " · подтверждено. " + v["text"]]
     if v["reports"]:
         rows.append(v["reports"][-1]["text"])
+    if v.get("additional_charter_funding"):
+        rows.append("Просрочка сама не отключает жизнеобеспечение. Не трактуй обещание денег как оплату; "
+                    "погашение взноса не означает, что детали уже поступили или ремонт выполнен.")
     rows.append("Фильтры здесь — модули жизнеобеспечения, не рационы. "
                 "Не придумывай прибытия и не называй задержку замен аварией всей колонии.")
     return rows
