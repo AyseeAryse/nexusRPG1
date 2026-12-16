@@ -21,6 +21,8 @@ def install(s, spec):
         if environ.get("NEXUS_EARTH_SPARES_PILOT") != "1":
             s.economic_scale.get("solar", {}).pop("earth_spares", None)
         solar = s.economic_scale.get("solar", {})
+        if environ.get("NEXUS_MARS_MATERIAL_RECOVERY_PILOT") != "1":
+            solar.pop("mars_material_recovery", None)
         if environ.get("NEXUS_MARS_WATER_RECOVERY_PILOT") != "1" or not solar.get("earth_spares"):
             solar.pop("mars_water_recovery", None)
 
@@ -94,6 +96,10 @@ def shape(s, key, original):
             spec = deepcopy(values["mars_reclaim"])
             spec["cost"] = operating(spec.pop("bill"))
             config["mars_reclaim"] = spec
+        if values.get("mars_material_recovery"):
+            spec = deepcopy(values["mars_material_recovery"])
+            spec["cost"] = operating(spec.pop("bill"))
+            config["mars_material_recovery"] = spec
         agroluna.shape(config, deepcopy(values.get("agroluna")))
         earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         if values.get("mars_water_recovery"):
