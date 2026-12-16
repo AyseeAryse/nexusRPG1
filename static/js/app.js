@@ -2011,6 +2011,39 @@ async function renderWorldPanel(container) {
             }
             container.prepend(card);
         }
+        if (data.civic_shift) {
+            const shift = data.civic_shift;
+            const card = document.createElement('section');
+            card.className = 'world-market civic-shift';
+            const line = (tag, text) => {
+                const row = document.createElement(tag);
+                row.textContent = text;
+                card.append(row);
+            };
+            const button = (label, action) => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.className = 'world-action';
+                row.textContent = label;
+                row.onclick = () => sendAction(action, label);
+                card.append(row);
+            };
+            line('strong', 'Районные смены · Церера');
+            if (shift.submitted) line('p', 'Твоя работа внесена в ведомость. Ждём районной приёмки.');
+            if (shift.receipt) line('p', shift.receipt.paid
+                ? 'Последняя смена принята: выплачено ' + shift.receipt.paid + ' ₡.'
+                : 'На последнем расчёте смена не понадобилась. Выплаты не было.');
+            if (shift.offer.length) line('p', 'Длительность: ' + shift.minutes + ' мин. Оплата после приёмки: ' + shift.wage + ' ₡.');
+            if (!shift.submitted && !shift.offer.length && Number.isInteger(shift.minute_limit)) {
+                line('p', 'До ближайшего расчёта уже не успеть закончить смену.');
+            }
+            for (const site of shift.offer) {
+                if (site.action) button('Отработать смену · ' + site.site, site.action);
+                else if (site.move) button('К рабочему месту · ' + site.site, site.move);
+                else line('p', site.site + ': нужен допуск по профильному навыку и возрасту.');
+            }
+            container.prepend(card);
+        }
         for (const [heading, rows] of verified) {
             if (!rows?.length) continue;
             const local = document.createElement('section');

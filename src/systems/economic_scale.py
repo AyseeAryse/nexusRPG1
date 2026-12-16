@@ -20,6 +20,8 @@ def install(s, spec):
             s.economic_scale.get("solar", {}).pop("mars_reclaim", None)
         if environ.get("NEXUS_EARTH_SPARES_PILOT") != "1":
             s.economic_scale.get("solar", {}).pop("earth_spares", None)
+        if environ.get("NEXUS_CERES_CIVIC_SHIFT_PILOT") != "1":
+            s.economic_scale.get("regional_work", {}).pop("civic_shift", None)
         if environ.get("NEXUS_CERES_ROYALTY_WORKS_PILOT") != "1":
             s.economic_scale.get("treasury", {}).pop("royalty_works", None)
         solar = s.economic_scale.get("solar", {})

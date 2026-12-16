@@ -37,7 +37,7 @@ def _kind(entry_id, direction):
         if entry_id.startswith(("ceres:site-dues:", "ceres:asset:")):
             return "fees"
         return "other_in"
-    if entry_id.startswith("regional:") and ":site:" in entry_id:
+    if entry_id.startswith("regional:") and (":site:" in entry_id or entry_id.endswith(":player")):
         return "wages"
     if entry_id.startswith("polar_procurement:settle:") or entry_id.endswith(":received"):
         return "freight"
