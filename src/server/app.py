@@ -9,7 +9,7 @@ from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
 from src.world.location import merge_location, planet_arrival
-from src.systems import economic_scale
+from src.systems import economic_scale, public_accounts
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
@@ -802,6 +802,7 @@ def api_world():
         "garden_proposals": garden_docket.options(engine),
         "ceres_offers": ceres_treasury.options(engine),
         "price_scale": economic_scale.view(engine.state),
+        "public_accounts_available": public_accounts.available(engine.state),
         "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
         "regional_news": households.regional_feed(engine.state),
         "news_history": engine.state.world_sim.news_history[-5:],
@@ -810,6 +811,11 @@ def api_world():
         "turn_count": engine.state.world_sim.turn_count,
         "last_context": engine.state.world_context,
     })
+
+@app.get("/api/world/public-accounts")
+def api_public_accounts():
+    return jsonify(public_accounts.view(engine.state, engine._campaign_minute()))
+
 
 # ---- API: Knowledge Base ----
 @app.route("/api/kb/files")

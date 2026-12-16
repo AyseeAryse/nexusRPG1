@@ -1903,6 +1903,7 @@ async function renderWorldPanel(container) {
         ];
         if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        if (data.public_accounts_available) addPublicAccounts(container);
         if (data.market) {
             const market = data.market;
             const card = document.createElement('div');
@@ -2012,6 +2013,60 @@ async function renderWorldPanel(container) {
             else container.prepend(local);
         }
     } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
+}
+
+function addPublicAccounts(container) {
+    const box = document.createElement('details');
+    box.className = 'world-market public-accounts';
+    const heading = document.createElement('summary');
+    heading.textContent = 'Публичные бюджеты и обязательства';
+    const body = document.createElement('div');
+    box.append(heading, body);
+    container.append(box);
+    let loading = false;
+    box.addEventListener('toggle', async () => {
+        if (!box.open || loading) return;
+        const add = (parent, tag, text) => {
+            const item = document.createElement(tag);
+            item.textContent = text;
+            parent.append(item);
+        };
+        const cash = value => Number(value).toLocaleString('ru-RU') + ' ₡';
+        loading = true;
+        body.textContent = 'Запрашиваю выписку…';
+        try {
+            const result = await fetch('/api/world/public-accounts');
+            if (!result.ok) throw Error();
+            const report = await result.json();
+            body.textContent = '';
+            if (!report.books.length) {
+                add(body, 'p', 'Для этого места нет опубликованной выписки.');
+                return;
+            }
+            add(body, 'p', (report.place || 'Поселение') + ' · отдельные программы, не весь бюджет или капитал региона.');
+            for (const book of report.books) {
+                const card = document.createElement('section');
+                card.className = 'world-market';
+                add(card, 'strong', book.title);
+                add(card, 'p', 'На старте ' + cash(book.opening) + ' · поступило ' + cash(book.received)
+                    + ' · выплачено ' + cash(book.paid) + ' · остаток ' + cash(book.cash));
+                if (!book.balanced) add(card, 'p', 'Остаток расходится с проводками.');
+                add(card, 'p', 'За ' + report.window_days + ' суток: +' + cash(book.recent.received)
+                    + ' / −' + cash(book.recent.paid) + '. Внутренние переводы (' + cash(book.internal_moves) + ') не входят в оборот.');
+                for (const row of book.accounts) {
+                    add(card, 'p', row.label + ': ' + cash(row.cash) + '. Основание: ' + row.basis);
+                }
+                for (const row of book.receipt_types) add(card, 'p', row.label + ': +' + cash(row.amount));
+                for (const row of book.payment_types) add(card, 'p', row.label + ': −' + cash(row.amount));
+                for (const row of book.separate_facts) add(card, 'p', row.label + ': ' + row.amount + ' ' + row.unit);
+                body.append(card);
+            }
+        } catch {
+            body.textContent = 'Выписка недоступна. Сверни и открой снова.';
+        } finally {
+            loading = false;
+        }
+    });
 }
 
 function showWorldEvent(data) {
