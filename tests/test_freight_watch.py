@@ -1,0 +1,130 @@
+"""A profession consumes a real budget, not a generated reward."""
+
+from copy import deepcopy
+
+from src.systems import economic_ledger as ledger, freight_watch as watch, solar_exchange as trade
+from tests.test_corridor import game  # noqa:F401
+from tests.test_economic_scale import standard
+from tests.test_solar_exchange import local, step
+
+
+def get_order(game):
+    api, client, s, _ = standard(game)
+    step(api.engine, 475)
+    m = s.solar_exchange
+    m["cfg"]["freight_tender"]["limited_windows"] = [[480, 510, 1]]
+    step(api.engine, 5)
+    cycle = m["epoch"] + 480
+    part = next(o for o in m["orders"] if o["route"] == "ROUTE-MC" and o["sent"] == cycle)
+    assert part["cargo"] == "parts" and part["due"] - cycle == 100
+    return api, client, s, part
+
+
+def qualify(s):
+    s.character.update(specialization="SPEC_PILOT", age=30)
+    s.character["skills"]["piloting"] = 3
+
+
+def act(client, command, streamed=False):
+    url = "/api/action/stream" if streamed else "/api/action"
+    return client.post(url, json={"action": command}).get_json()
+
+
+def test_only_real_freight_pays_one_qualified_local_pilot(game):
+    api, client, s, part = get_order(game)
+    e, ref = api.engine, part["id"]
+    command = watch.PREFIX + ref
+    qualify(s)
+    local(e, "farm")
+    assert all(x["action"] != command for x in watch.options(e))
+    assert "error" in act(client, command)  # ETA exists but no dock acceptance.
+    assert ref + ":watch-hold" not in s.economic_ledger["entries"]
+    step(e, 100)
+    assert client.post("/api/save", json={"slot_name": "at-dock"}).get_json()["success"]
+    assert client.post("/api/load", json={"slot_name": "at-dock"}).get_json()["success"]
+    s = e.state
+    m, j = s.solar_exchange, s.economic_ledger
+    record = m[watch.KEY][ref]
+    assert record["qty"] == part["qty"] and record["since"] == trade.moment(part["due"])
+    assert j["entries"][ref + ":watch-hold"]["amount"] == 120
+    assert j["entries"][ref + ":watch-hold"]["payer"] == j["entries"][ref + ":freight"]["payee"]
+    assert j["entries"][ref + ":congestion"]["payee"] == trade.MC_SLOT_RESERVE
+    cash, now, stock = s.character["credits"], e._campaign_minute(), deepcopy(m["stock"])
+    public = client.get("/api/world").get_json()
+    assert any(x["action"] == command for x in public["freight_watch"])
+    assert "120 ₡" not in str(public["solar_news"])
+    assert watch.RESERVE not in str(public["solar_news"]) + str(public["freight_watch"])
+
+    # Qualification is rechecked at submission; a stale button must not work.
+    for attribute, invalid in (("specialization", "SPEC_STUDENT"), ("age", 12)):
+        previous = s.character[attribute]
+        s.character[attribute] = invalid
+        assert client.get("/api/world").get_json()["freight_watch"] == []
+        assert "error" in act(client, command)
+        s.character[attribute] = previous
+    s.character["skills"]["piloting"] = 2
+    assert "error" in act(client, command, streamed=True)
+    qualify(s)
+    local(e, "prod")
+    assert "error" in act(client, command)
+    local(e, "farm")
+    assert s.character["credits"] == cash and e._campaign_minute() == now
+    refused = f"solar:mars_to_belt_food:{part['sent']}"
+    assert "error" in act(client, watch.PREFIX + refused)
+    assert refused + ":watch-hold" not in j["entries"]
+
+    out = act(client, command, streamed=True)
+    assert "120 ₡" in out["narrative"]
+    assert m["stock"] == stock and s.character["credits"] == cash + 120
+    assert e._campaign_minute() == now + 45
+    earnings = j["entries"][ref + ":watch-pay"]
+    assert (earnings["payer"], earnings["payee"], earnings["amount"], earnings["minute"]) == (
+        watch.RESERVE, watch.WALLET, 120, now + 45)
+    assert "error" in act(client, command)
+    assert ledger.reconcile(j)
+    assert client.post("/api/save", json={"slot_name": "paid-watch"}).get_json()["success"]
+    assert client.post("/api/load", json={"slot_name": "paid-watch"}).get_json()["success"]
+    assert "error" in act(client, command, streamed=True)
+    assert e.state.character["credits"] == cash + 120
+    step(e, 4)
+    assert ref + ":watch-fallback" not in e.state.economic_ledger["entries"]
+
+
+def test_expiring_absent_player_does_not_hold_up_delivery(game):
+    api, client, s, part = get_order(game)
+    e, ref = api.engine, part["id"]
+    cash = s.character["credits"]
+    assert client.post("/api/save", json={"slot_name": "before-unattended-arrival"}).get_json()["success"]
+    step(e, 104)
+    expected = deepcopy((s.solar_exchange, s.economic_ledger))
+    assert client.post("/api/load", json={"slot_name": "before-unattended-arrival"}).get_json()["success"]
+    s = e.state
+    step(e, 100)
+    # Same accepted cargo and receipted wage even if the transient board forgets
+    # its card before the wage deadline (independent review edge case).
+    report = next(r for r in s.solar_exchange["reports"]
+                  if r["day"] == part["due"] and r["arrived"])
+    archived = report["arrived"]
+    report["arrived"] = []
+    qualify(s)
+    local(e, "farm")
+    assert watch.PREFIX + ref in [o["action"] for o in watch.options(e)]
+    now = e._campaign_minute()
+    e._advance_time(s.solar_exchange[watch.KEY][ref]["until"] - now - 45)
+    assert ref in s.solar_exchange[watch.KEY]
+    assert "error" in act(client, watch.PREFIX + ref)
+    e._advance_time(45)  # precise deadline, before the next five-day world tick
+    m, j = s.solar_exchange, s.economic_ledger
+    report["arrived"] = archived
+    assert (m, j) == expected
+    assert ref not in m[watch.KEY]
+    paid = j["entries"][ref + ":watch-fallback"]
+    assert paid["amount"] == j["entries"][ref + ":watch-hold"]["amount"]
+    assert (paid["payer"], paid["payee"], paid["minute"]) == (
+        watch.RESERVE, part["handler"], trade.moment(part["due"] + 3))
+    assert j["entries"][ref + ":value"]["minute"] == trade.moment(part["due"])
+    assert j["entries"][ref + ":value"]["amount"] == part["value"]
+    qualify(s)
+    local(e, "farm")
+    assert "error" in act(client, watch.PREFIX + ref)
+    assert s.character["credits"] == cash and ledger.reconcile(j)

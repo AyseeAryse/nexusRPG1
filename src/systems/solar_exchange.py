@@ -7,6 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
+from . import freight_watch as watch
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -88,6 +89,7 @@ def install(state, spec, routes, zones, day):
     ledger.open_account(j, ROUTE_SERVICE, 0, "Оплата проверок маршрутов и обслуживания грузовой оснастки.")
     if cfg.get("freight_tender"):
         ledger.open_account(j, MC_SLOT_RESERVE, 0, "Надбавки за дефицит окон Марс–Церера после приёмки, только на обслуживание маршрута.")
+    watch.install(s=state, m=m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -177,6 +179,7 @@ def accept(s, m, day):
         else:
             m["stock"][dest] += row["qty"]
         amount(m, f"received_{dest}", row["qty"])
+        watch.open_offer(s, m, row)
         arrived.append(row)
     m["orders"] = transit
     return arrived
@@ -248,6 +251,7 @@ def open_day(s, day):
     m["last_day"] = day
     m["active"] = True
     cfg = m["cfg"]
+    watch.expire(s, m, moment(day))
     recent = accept(s, m, day)
     ore_arrivals = minerals.receive(s, m, day, moment(day))
     treasury.collect(s, m, ore_arrivals or (), day, moment(day))
@@ -544,6 +548,7 @@ def check(s):
                                           if row["route"] == contest["route"])
             for report in m["reports"] if (contest := report.get("freight_tender"))
         ),
+        **watch.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }

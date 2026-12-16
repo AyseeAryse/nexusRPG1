@@ -42,3 +42,18 @@ def test_save_archive_keeps_every_entry_and_order():
     packed["entries"]["id5"] = rebuilt["entries"]["id5"]
     with pytest.raises(ValueError, match="Повтор"):
         storage.unpack(packed)
+
+
+def test_tracked_disbursement_to_legacy_wallet_is_reconciled_and_idempotent():
+    j = {"accounts": {}, "entries": {}}
+    ledger.open_account(j, "operator", 120, "funded wage")
+    wallet = {"credits": 9}
+    args = (j, "shift", "operator", "hero:wallet", 120, 15, "manifest check", "order")
+    payment = ledger.transfer(*args, recipient_wallet=wallet)
+    assert payment["payee_external"] and (payment["payee_before"], payment["payee_after"]) == (9, 129)
+    assert ledger.transfer(*args, recipient_wallet=wallet) == payment
+    assert wallet["credits"] == 129 and ledger.balance(j, "operator") == 0 and ledger.reconcile(j)
+    with pytest.raises(ValueError, match="different facts"):
+        ledger.transfer(*args)
+    j["entries"]["shift"]["payee_after"] += 1
+    assert not ledger.reconcile(j)
