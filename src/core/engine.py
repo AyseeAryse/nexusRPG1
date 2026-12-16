@@ -583,6 +583,9 @@ class GameEngine:
         docket = garden_docket.route(self, action.strip())
         if docket is not None:
             return {"immediate": docket}
+        cofund = ceres_treasury.route(self, action.strip())
+        if cofund is not None:
+            return {"immediate": cofund}
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print

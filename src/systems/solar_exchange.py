@@ -651,6 +651,9 @@ def prompt(s):
     if v.get("treasury"):
         pub = v["treasury"]
         data.append(f"Казна промышленного узла {pub['balance']} ₡, резерв {pub['reserve']} ₡; разведка оплачена на {pub['survey_spend']} ₡.")
+        if cofund := pub.get("cofund"):
+            data.append(f"Разведка «{cofund['name']}»: утверждено {cofund['public_share']} ₡ из свободной сметы, "
+                        f"не хватает {cofund['gap']} ₡. Взнос из личных средств не даёт права на участок.")
     if "parts_quote" in v:
         data.append(f"Текущая расчётная цена промпартии с Цереры {v['parts_quote']} ₡, это не гарантированный рейс.")
     data.append("Не придумывай отгрузки, деньги и полномочия. Дата прибытия в расписании не является приёмкой.")
