@@ -11,24 +11,40 @@ from . import agroluna, earth_spares
 FILE = "ECONOMIC_SCALE_2387.json"
 
 
+PROFILE_ENV = "NEXUS_ECONOMY_PRESET"
+LIVING_PROFILE = "solar-living-2387"
+PILOTS = (
+    ("solar", "agroluna", "NEXUS_AGROLUNA_PILOT"),
+    ("solar", "mars_reclaim", "NEXUS_MARS_RECLAIM_PILOT"),
+    ("solar", "earth_spares", "NEXUS_EARTH_SPARES_PILOT"),
+    ("solar", "mars_water_recovery", "NEXUS_MARS_WATER_RECOVERY_PILOT"),
+    ("solar", "mars_material_recovery", "NEXUS_MARS_MATERIAL_RECOVERY_PILOT"),
+    ("treasury", "royalty_works", "NEXUS_CERES_ROYALTY_WORKS_PILOT"),
+    ("regional_work", "civic_shift", "NEXUS_CERES_CIVIC_SHIFT_PILOT"),
+)
+
+
 def install(s, spec):
-    if spec and not s.economic_scale:
-        s.economic_scale = deepcopy(spec)
-        if environ.get("NEXUS_AGROLUNA_PILOT") != "1":
-            s.economic_scale.get("solar", {}).pop("agroluna", None)
-        if environ.get("NEXUS_MARS_RECLAIM_PILOT") != "1":
-            s.economic_scale.get("solar", {}).pop("mars_reclaim", None)
-        if environ.get("NEXUS_EARTH_SPARES_PILOT") != "1":
-            s.economic_scale.get("solar", {}).pop("earth_spares", None)
-        if environ.get("NEXUS_CERES_CIVIC_SHIFT_PILOT") != "1":
-            s.economic_scale.get("regional_work", {}).pop("civic_shift", None)
-        if environ.get("NEXUS_CERES_ROYALTY_WORKS_PILOT") != "1":
-            s.economic_scale.get("treasury", {}).pop("royalty_works", None)
-        solar = s.economic_scale.get("solar", {})
-        if environ.get("NEXUS_MARS_MATERIAL_RECOVERY_PILOT") != "1":
-            solar.pop("mars_material_recovery", None)
-        if environ.get("NEXUS_MARS_WATER_RECOVERY_PILOT") != "1" or not solar.get("earth_spares"):
-            solar.pop("mars_water_recovery", None)
+    if not spec or s.economic_scale:
+        return
+    profile = deepcopy(spec)
+    integrated = environ.get(PROFILE_ENV) == LIVING_PROFILE
+    default = "1" if integrated else "0"
+    enabled = []
+    blocked = []
+    for group, name, flag in PILOTS:
+        rules = profile.get(group, {})
+        if environ.get(flag, default) != "1":
+            rules.pop(name, None)
+        elif name == "mars_water_recovery" and not rules.get("earth_spares"):
+            if rules.pop(name, None):
+                blocked.append({"pilot": name, "requires": "earth_spares"})
+        elif rules.get(name):
+            enabled.append(name)
+    if integrated:
+        # The engine loads saved rules, not a recomputation from current env.
+        profile["preset"] = {"id": LIVING_PROFILE, "pilots": enabled, "blocked": blocked}
+    s.economic_scale = profile
 
 
 def shape(s, key, original):
@@ -158,7 +174,8 @@ def view(s):
     if not spec:
         return None
     b = spec["benchmarks"]
-    return {**b, "price_per_day": b["ration_pack_price"] // b["days_per_pack"],
+    preset = {"preset": deepcopy(spec["preset"])} if "preset" in spec else {}
+    return {**b, **preset, "price_per_day": b["ration_pack_price"] // b["days_per_pack"],
             "district_month_base":b["district_day_wage"] * b["paid_shifts_month"],
             "technician_month_base":b["technician_shift"] * b["paid_shifts_month"]}
 

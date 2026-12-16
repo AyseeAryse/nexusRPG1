@@ -1871,6 +1871,11 @@ async function renderWorldPanel(container) {
 
         const scale = data.price_scale;
         if (scale) {
+            if (scale.preset?.id === 'solar-living-2387') {
+                const count = scale.preset.pilots.length;
+                const unavailable = scale.preset.blocked.length ? ' · Снабжение водной службы требует поставок с Земли' : '';
+                html += '<div class="world-econ">Живая экономика 2387 · активных пилотов: ' + count + unavailable + '</div>';
+            }
             html += '<div class="world-econ">Масштаб цен: индивидуальный паёк на трое суток ' +
                 scale.ration_pack_price + ' ₡ без местной наценки · базовая смена техника ' + scale.technician_shift + ' ₡</div>';
         }
