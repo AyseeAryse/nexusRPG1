@@ -27,7 +27,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems import ceres_treasury, economic_scale, mineral_market
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import district_incidents, lunar_filters, freight_watch, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -573,6 +573,10 @@ class GameEngine:
         if opening is not None:
             return {"immediate": opening}
 
+        cargo_duty = freight_watch.route(self, action.strip())
+        if cargo_duty is not None:
+            return {"immediate": cargo_duty}
+
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print
@@ -1115,6 +1119,10 @@ class GameEngine:
         parts.extend(orbit.prompt(self, action))
         parts.extend(lunar_filters.prompt(self.state))
         parts.extend(solar_exchange.prompt(self.state))
+        options = freight_watch.options(self)
+        if options:
+            parts.append("Порт: доступна оплачиваемая сверка уже принятого груза. Это не право распоряжаться рейсом или грузом.")
+            parts.extend(row["title"] for row in options)
         cargo_news = market_network.feed(self.state)
         if cargo_news:
             parts.append("Подтверждённый грузовой бюллетень: " + cargo_news[-1]["text"])
@@ -1612,6 +1620,7 @@ class GameEngine:
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire,
                            self.kb.get_file(critical_shipment.CONTENT_FILE))
+        freight_watch.expire(self.state, self.state.solar_exchange, now)
         citylife.expire(self.state, now)
         supply.deadline(self.state, citylife.day_at(now))
         continuity.advance(self.state, citylife.day_at(now))

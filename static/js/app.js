@@ -1937,6 +1937,14 @@ async function renderWorldPanel(container) {
                 card.append(row);
             };
             line(trade.role_note);
+            for (const offer of data.freight_watch || []) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
+            }
             if (Number.isInteger(trade.food_stock)) {
                 const ration = trade.ration_price === null ? 'нет в продаже' : trade.ration_price + ' ₡';
                 line(Number.isInteger(trade.retail_packs)
