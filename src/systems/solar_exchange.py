@@ -6,7 +6,7 @@ never increment stock. Events do not need a hero or individual jobs.
 """
 from copy import deepcopy
 
-from . import economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
+from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration
 
 KEY = "solar_exchange"
@@ -17,6 +17,7 @@ ESCROW = "Solar:shipment_escrow"
 AGRO_OPERATIONS = "WhiteGarden:water_and_grower_receipts"
 BELT_OPERATIONS = "Ceres:energy_and_workshop_receipts"
 ROUTE_SERVICE = "Solar:inspection_and_maintenance_receipts"
+MC_SLOT_RESERVE = "Solar:mc_earmarked_slot_receipts"
 POINTS = {"mars":"MARS", "belt":"CERES", "earth":"EARTH", "moon":"LUNA"}
 BUYER = {"earth": ration.KITCHEN, "moon": polar.MAINTENANCE}
 REPORT_LIMIT = 16
@@ -77,6 +78,7 @@ def install(state, spec, routes, zones, day):
     for route, start, end in cfg["closures"]:
         if route not in cfg["route_capacity"] or not 0 <= start < end:
             raise ValueError("Invalid route closure")
+    tender.validate(cfg)
     j = ledger.book(state)
     for key, acc in cfg["accounts"].items():
         ledger.open_account(j, key, acc["opening"], acc["basis"])
@@ -84,6 +86,8 @@ def install(state, spec, routes, zones, day):
     ledger.open_account(j, AGRO_OPERATIONS, 0, "Поступления за рециркуляцию воды, питание установки и работу смены.")
     ledger.open_account(j, BELT_OPERATIONS, 0, "Поступления за добычу, переработку и рабочие смены.")
     ledger.open_account(j, ROUTE_SERVICE, 0, "Оплата проверок маршрутов и обслуживания грузовой оснастки.")
+    if cfg.get("freight_tender"):
+        ledger.open_account(j, MC_SLOT_RESERVE, 0, "Надбавки за дефицит окон Марс–Церера после приёмки, только на обслуживание маршрута.")
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -95,7 +99,7 @@ def amount(m, name, qty):
     m["totals"][name] = m["totals"].get(name, 0) + qty
 
 
-def dispatch(m, s, lane, day, capacity):
+def shipment_quote(m, s, lane, capacity, premium=0):
     src, dst, cargo = lane["from"], lane["to"], lane["cargo"]
     acct = m["cfg"]["operating_accounts"]
     j = s.economic_ledger
@@ -118,18 +122,32 @@ def dispatch(m, s, lane, day, capacity):
     budget = ledger.balance(j, buyer) - reserve
     unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo == "parts" else 0)
     qty = min(shortage, available, capacity, lane["limit"],
-              max(0, (budget - lane["freight"]) // unit_price))
+              max(0, (budget - lane["freight"]) // (unit_price + premium)))
     if qty <= 0:
         return None
+    return {"qty": qty, "shortage": shortage, "target": target, "unit_price": unit_price,
+            "source_store": source_store, "buyer": buyer, "seller": seller}
+
+
+def dispatch(m, s, lane, day, capacity, premium=0):
+    q = shipment_quote(m, s, lane, capacity, premium)
+    if not q:
+        return None
+    src, dst, cargo = lane["from"], lane["to"], lane["cargo"]
+    acct = m["cfg"]["operating_accounts"]
+    j = s.economic_ledger
+    buyer, seller = q["buyer"], q["seller"]
+    qty, unit_price, source_store = q["qty"], q["unit_price"], q["source_store"]
     event = f"solar:{lane['id']}:{day}"
-    cost = qty * unit_price + lane["freight"]
+    freight = lane["freight"] + premium * qty
+    cost = qty * unit_price + freight
     ledger.transfer(j, event + ":reserve", buyer, ESCROW, cost, moment(day),
                     "Средства зарезервированы под отгруженный товар", event)
     m["stock"][source_store] -= qty
     shipment = {"id":event, "seller":seller, "buyer":buyer, "route":lane["route"],
                 "origin":src, "destination":dst, "cargo":cargo, "qty":qty,
                 "sent":day, "due":day + lane["days"], "value":qty * unit_price, "unit_price":unit_price,
-                "freight":lane["freight"],
+                "freight":freight, **({"premium":premium * qty} if premium else {}),
                 # Service costs are earned by local cooperative handlers, not a permanent money sink.
                 "handler":acct["belt"] if lane["route"] in ("ROUTE-MC", "ROUTE-LB") else acct["mars"]}
     amount(m, f"sent_{source_store}", qty)
@@ -144,9 +162,15 @@ def accept(s, m, day):
         if row["due"] > day:
             transit.append(row)
             continue
-        for key, endpoint, purpose in (("value","seller","Товар принят"), ("freight","handler","Перевозка принята")):
-            ledger.transfer(j, row["id"] + ":" + key, ESCROW, row[endpoint], row[key],
-                            moment(row["due"]), purpose, row["id"])
+        premium = row.get("premium", 0)
+        for key, target_account, cash, purpose in (
+            ("value", row["seller"], row["value"], "Товар принят"),
+            ("freight", row["handler"], row["freight"] - premium, "Перевозка принята"),
+            ("congestion", MC_SLOT_RESERVE, premium, "Надбавка перечислена в целевой резерв обслуживания"),
+        ):
+            if cash:
+                ledger.transfer(j, row["id"] + ":" + key, ESCROW, target_account, cash,
+                                moment(row["due"]), purpose, row["id"])
         dest = f"{row['destination']}_{row['cargo']}"
         if dest == "earth_food":
             m["earth_waiting"] += row["qty"]
@@ -233,8 +257,8 @@ def open_day(s, day):
         crop, parts = production(s, m, day)
         treasury.cycle(s, m, day, moment(day))
         minerals.purchase(s, m, day, moment(day))
-        cap = dict(cfg["route_capacity"])
         elapsed = day - m["epoch"]
+        cap = {route: tender.capacity(cfg, route, elapsed) for route in cfg["route_capacity"]}
         blocked = set()
         for route, start, end in cfg["closures"]:
             if start <= elapsed < end:
@@ -249,24 +273,42 @@ def open_day(s, day):
             blocked.add(route)
             operator = cfg["operating_accounts"][service["operator"]]
             cost = service["service_cost"]
-            if ledger.balance(j, operator) >= cost:
+            earmarked = (min(cost, ledger.balance(j, MC_SLOT_RESERVE))
+                         if route == tender.ROUTE and cfg.get("freight_tender") else 0)
+            if ledger.balance(j, operator) + earmarked >= cost:
                 event = f"solar:route-service:{route}:{day}"
-                ledger.transfer(j, event, operator, ROUTE_SERVICE, cost, moment(day),
-                                "Оплачена результативная техническая проверка", event)
+                if earmarked:
+                    ledger.transfer(j, event + ":earmarked", MC_SLOT_RESERVE, ROUTE_SERVICE, earmarked,
+                                    moment(day), "Техническая проверка оплачена из транспортной надбавки", event)
+                if cost > earmarked:
+                    ledger.transfer(j, event, operator, ROUTE_SERVICE, cost - earmarked, moment(day),
+                                    "Оплачена результативная техническая проверка", event)
                 m["wear"][route] = 0
                 serviced.append(route)
                 amount(m, "route_service_count", 1)
         sent = []
+        contest = None
+        handled = False
         for lane in cfg["lanes"]:
-            order = dispatch(m, s, lane, day, cap[lane["route"]])
-            if order:
-                cap[lane["route"]] -= order["qty"]
-                m["wear"][lane["route"]] += order["qty"]
+            route = lane["route"]
+            if route == tender.ROUTE and cfg.get("freight_tender"):
+                if handled:
+                    continue
+                handled = True
+                offers, contest = tender.clear(m, s, day, cap[route], shipment_quote, dispatch)
+            else:
+                single = dispatch(m, s, lane, day, cap[route])
+                offers = [single] if single else []
+            for order in offers:
+                cap[route] -= order["qty"]
+                m["wear"][route] += order["qty"]
                 sent.append(order)
         report = {"day":day, "closed":sorted(blocked), "available_after_dispatch":cap,
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if contest:
+            report["freight_tender"] = contest
     if recent:
         if report is None:
             report = {"day":day, "closed":[], "sent":[], "arrived":[]}
@@ -277,6 +319,8 @@ def open_day(s, day):
 
 def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
+    if row.get("premium"):
+        result["freight_premium"] = row["premium"]
     if row["cargo"] == "parts" and "value" in row:
         result["unit_price"] = row.get("unit_price", row["value"] // row["qty"])
     return result
@@ -352,6 +396,11 @@ def feed(s):
                 if route in report.get("serviced", ()):
                     line += " Техническую проверку окон завершили."
                 lines.append(line)
+        contest = report.get("freight_tender")
+        if key in ("mars", "belt") and contest:
+            lines.append(f"Конкурс за окно Марс ↔ Церера: заявлено {contest['requested']} партий, "
+                         f"погружено {contest['loaded']}, не прошли отбор {contest['deferred']}. "
+                         f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
         for status in ("arrived","sent"):
             for shipment in report[status]:
                 if key not in (shipment["origin"], shipment["destination"]):
@@ -485,8 +534,16 @@ def check(s):
         "solar_earth_receipts": m["earth_waiting"] == g("received_earth_food",0) - g("unloaded_earth_food",0),
         "solar_route_limits": all(
             0 <= room and room + sum(r["qty"] for r in report["sent"] if r["route"] == route)
-            == (0 if route in report["closed"] else m["cfg"]["route_capacity"][route])
+            == (0 if route in report["closed"] else tender.capacity(m["cfg"], route, report["day"] - m["epoch"]))
             for report in m["reports"] for route,room in report.get("available_after_dispatch", {}).items()),
+        "solar_freight_tender": all(
+            contest["requested"] == contest["loaded"] + contest["deferred"]
+            and contest["deferred"] > 0
+            and contest["loaded"] == sum(row["qty"] for row in report["sent"] if row["route"] == contest["route"])
+            and contest["premium"] == sum(row.get("freight_premium", 0) for row in report["sent"]
+                                          if row["route"] == contest["route"])
+            for report in m["reports"] if (contest := report.get("freight_tender"))
+        ),
         "solar_service_slots": m["lunar_service_slots"] == (
             g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
     }
