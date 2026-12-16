@@ -133,12 +133,15 @@ def shipment_quote(m, s, lane, capacity, premium=0):
     shortage = max(0, target - on_hand - underway)
     budget = ledger.balance(j, buyer) - reserve
     unit_price = lane["unit_price"] + (minerals.mark_up(m) if cargo in ("parts","farm_kits") else 0)
+    match = (agroluna.cofinance(s, m, lane, unit_price + premium + lane["freight"], budget)
+             if cargo == "farm_kits" and shortage > 0 and available > 0 and capacity > 0 else 0)
+    budget += match
     qty = min(shortage, available, capacity * lane.get("lots_per_slot",1), lane["limit"],
               max(0, (budget - lane["freight"]) // (unit_price + premium)))
     if qty <= 0:
         return None
     return {"qty": qty, "shortage": shortage, "target": target, "unit_price": unit_price,
-            "source_store": source_store, "buyer": buyer, "seller": seller}
+            "source_store": source_store, "buyer": buyer, "seller": seller, "nf31_match": match}
 
 
 def dispatch(m, s, lane, day, capacity, premium=0):
@@ -153,7 +156,7 @@ def dispatch(m, s, lane, day, capacity, premium=0):
     event = f"solar:{lane['id']}:{day}"
     freight = lane["freight"] + premium * qty
     cost = qty * unit_price + freight
-    ledger.transfer(j, event + ":reserve", buyer, ESCROW, cost, moment(day),
+    ledger.transfer(j, event + ":reserve", buyer, ESCROW, cost - q["nf31_match"], moment(day),
                     "Средства зарезервированы под отгруженный товар", event)
     m["stock"][source_store] -= qty
     shipment = {"id":event, "seller":seller, "buyer":buyer, "route":lane["route"],
@@ -162,6 +165,8 @@ def dispatch(m, s, lane, day, capacity, premium=0):
                 "freight":freight, **({"premium":premium * qty} if premium else {}),
                 # Service costs are earned by local cooperative handlers, not a permanent money sink.
                 "handler":acct["belt"] if lane["route"] in ("ROUTE-MC", "ROUTE-LB") else acct["mars"]}
+    if q["nf31_match"]:
+        agroluna.commit(s, m, shipment, ESCROW, q["nf31_match"], moment(day))
     factor = lane.get("lots_per_slot",1)
     if factor != 1:
         shipment["slots"] = (qty + factor - 1) // factor
@@ -382,6 +387,8 @@ def public_order(row):
     result = {k: row[k] for k in ("route", "origin", "destination", "cargo", "qty", "due")}
     if "slots" in row:
         result["slots"] = row["slots"]
+    if row.get("nf31_match"):
+        result["nf31_match"] = row["nf31_match"]
     if row.get("premium"):
         result["freight_premium"] = row["premium"]
     if "restart_payment" in row:
@@ -485,6 +492,14 @@ def feed(s):
                 progress = f"Отправлено: {city}" if status == "sent" else f"Принято из узла «{city}»"
                 lines.append(f"{progress} · {goods(shipment['cargo'])}: {shipment['qty']}."
                              + (" Договор перезапуска теплиц с оборотным авансом." if shipment.get("restart") else ""))
+                if match := shipment.get("nf31_match"):
+                    if status == "sent":
+                        lines.append(f"Из оборотной кассы Цереры зарезервировано {match} ₡ "
+                                     "на физический комплект для продовольственного резерва NF31. "
+                                     "До приёмки денег и оснастки у получателей нет.")
+                    else:
+                        lines.append(f"Контракт NF31 закрыт по приёмке; {match} ₡ из расчёта были "
+                                     "собственным софинансированием оператора, а не новым доходом.")
                 if (payment := shipment.get("restart_payment")) is not None:
                     lines.append(f"В счёт аванса перечислено {payment['paid']} ₡, остаток долга {payment['remaining']} ₡."
                                  + (f" Из расчёта отложено {payment['deferred']} ₡: деньги нужны на следующий урожай."
