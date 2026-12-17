@@ -8,6 +8,7 @@ from . import ceres_fiscal, economic_ledger as ledger, mineral_market as mineral
 
 FILE = "CERES_TREASURY_2387.json"
 KEY = "treasury"
+LEGACY_NO_TREASURY = "legacy_no_ceres_treasury"
 FUND = "Ceres:charter_treasury"
 WALLET = "hero:wallet"
 PREFIX = "Софинансировать разведку Цереры · "
@@ -21,9 +22,27 @@ SURVEY = "Ceres:geological_survey_receipts"
 SPONSOR = "Ceres:industrial_partner_fund"
 
 
+def preserve_saved_authority(state):
+    """An established Ceres market is not a vote to add an opening budget."""
+    market = (state.solar_exchange or {}).get(mineral.KEY)
+    if not market or KEY in market:
+        return
+    journal = state.economic_ledger
+    accounts = {FUND, SPONSOR, SERVICES, SURVEY}
+    opened = accounts.intersection(journal.get("accounts", {}))
+    if not opened:
+        market[LEGACY_NO_TREASURY] = True
+        return
+    # An untouched programme whose complete opening book already exists can
+    # recover its setup. Never erase prior obligations or fabricate cash.
+    if opened != accounts or any(row.get("payer") in accounts or row.get("payee") in accounts
+                                for row in journal.get("entries", {}).values()):
+        raise ValueError("Recorded Ceres charter activity has no saved fiscal state")
+
+
 def install(m, s, spec, day):
     v = m.get(mineral.KEY)
-    if not v or KEY in v or not spec:
+    if not v or KEY in v or v.get(LEGACY_NO_TREASURY) or not spec:
         return
     keys = ("opening", "sponsor_opening", "reserve", "royalty_pct", "period_days",
             "common_service", "site_fee", "missed_to_suspend", "buyer_reserve",

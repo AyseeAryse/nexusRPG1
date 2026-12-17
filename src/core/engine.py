@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 import math
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import datetime
 from tempfile import NamedTemporaryFile
 from typing import Dict, List, Optional, Any, Tuple
@@ -2168,15 +2168,29 @@ class GameEngine:
             return {"error": "Недопустимое имя сохранения"}
         if not os.path.exists(filepath):
             return {"error": f"Сохранение '{slot_name}' не найдено"}
-        with open(filepath, "r", encoding="utf-8") as f:
-            save_data = json.load(f)
+        if not os.path.isfile(filepath):
+            return {"error": "Сохранение не загружено: файл недоступен. Текущая кампания не изменена."}
         try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                save_data = json.load(f)
             restored_state = GameState.from_dict(save_data["state"])
-        except (ValueError, TypeError, KeyError, zlib.error):
-            return {"error": "Сохранение не загружено: повреждён журнал или данные кампании."}
+            # Build all mutable campaign state separately. The current campaign,
+            # map, journal and subsystems remain installed until the new state
+            # can produce a client view. Larger journals are not copied again.
+            candidate = copy(self)
+            result = candidate._restore_save_payload(save_data, restored_state)
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, zlib.error):
+            return {"error": "Сохранение не загружено: повреждён журнал или данные кампании. Текущая кампания не изменена."}
+        except OSError:
+            return {"error": "Сохранение не загружено: файл недоступен. Текущая кампания не изменена."}
+        self.__dict__ = candidate.__dict__
+        return result
+
+    def _restore_save_payload(self, save_data, restored_state):
         self._reset_campaign()
         self.state = restored_state
         heir_freight.restore_books(self.state)
+        ceres_treasury.preserve_saved_authority(self.state)
         self._profile_labels()
         if self.state.corridor:
             self._install_neighborhood(self.kb.get_file(corridor.FILE))
