@@ -80,6 +80,7 @@ def test_optional_225_year_route_independence(game,monkeypatch):
     if os.environ.get("NEXUS_CERES_LOCAL_FOOD_SOAK") != "225":
         pytest.skip("set NEXUS_CERES_LOCAL_FOOD_SOAK=225 for the paired test")
     monkeypatch.setenv("NEXUS_ECONOMY_PRESET","solar-living-2387")
+    results = {}
     for flag in ("0","1"):
         monkeypatch.setenv(food.FLAG,flag)
         api,_,s,_ = standard(game)
@@ -90,3 +91,51 @@ def test_optional_225_year_route_independence(game,monkeypatch):
                   ("unfed_belt","unfed_mars","made_belt_local_food","eaten_belt_food","made_belt_parts",
                    "made_mars_food","received_belt_food","tracked_repairs")},
                   m.get(food.KEY),len(s.economic_ledger["entries"]),flush=True)
+        results[flag] = dict(m["totals"])
+    if os.environ.get(food.LINER_FLAG) == "1":
+        assert results["1"]["st07_used_liners"] == 2
+        assert not results["1"].get("st07_fitted_parts")
+        assert results["1"]["made_belt_local_food"] > 0
+        assert results["1"]["unfed_belt"] < results["0"]["unfed_belt"]
+        assert results["1"]["unfed_mars"] <= results["0"]["unfed_mars"]
+
+
+def setup_liners(game,monkeypatch):
+    monkeypatch.setenv(food.LINER_FLAG,"1")
+    api,client,s = setup_trial(game,monkeypatch)
+    e,m = api.engine,s.solar_exchange
+    m["opening"]["belt_food"] = m["stock"]["belt_food"] = 540
+    m["cfg"]["closures"] = [["ROUTE-MC",0,1800]]
+    m["opening"]["moon_parts"] = m["stock"]["moon_parts"] = 0
+    m["cfg"][food.KEY]["lots_per_liner"] = 12  # short review scenario, production policy remains 24
+    return api,client,s
+
+
+def test_only_accepted_ore_shipments_can_supply_frames(game,monkeypatch):
+    from src.systems import mineral_market as minerals
+
+    api,client,s = setup_liners(game,monkeypatch)
+    e,m = api.engine,s.solar_exchange
+    c = m[food.KEY]
+    assert food.proved_liners(m) == 0
+    step(e,120)
+    assert c["phase"] == "survey"
+    assert food.proved_liners(m) == 0
+    assert any(m[minerals.KEY]["orders"])
+    for _ in range(55):
+        step(e,30)
+        if c["phase"] == "fitting":
+            break
+    assert c["phase"] == "fitting", (food.proved_liners(m), m[minerals.KEY]["sites"], ledger.balance(s.economic_ledger,food.payer(m)))
+    assert food.proved_liners(m) >= 2
+    assert m["totals"]["st07_used_liners"] == 2
+    assert not m["totals"].get("st07_fitted_parts")
+    assert "Ремонтные лоты не забирали" in repr(client.get("/api/world").get_json()["solar_news"])
+    assert e.save_game("ore-frames")["success"]
+    step(e,150)
+    expect = deepcopy((m,s.economic_ledger))
+    assert e.load_game("ore-frames")["success"]
+    step(e,60); step(e,90)
+    assert (e.state.solar_exchange,e.state.economic_ledger) == expect
+    e.state.solar_exchange["totals"]["st07_used_liners"] += 1
+    assert not economy_audit.inspect(e.state)["checks"][food.KEY]

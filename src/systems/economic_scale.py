@@ -53,6 +53,8 @@ def install(s, spec):
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
     if environ.get(ceres_food.FLAG) != "1":
         solar.pop(ceres_food.KEY, None)
+    elif ceres_food.KEY in solar and environ.get(ceres_food.LINER_FLAG) == "1":
+        solar[ceres_food.KEY]["return_liners"] = True
     if agroluna.KEY in solar and environ.get(agroluna.CADENCE_FLAG) == "1":
         solar[agroluna.KEY]["stock_cadence"] = True
     if environ.get(agroluna_local.FLAG) != "1" or not solar.get(agroluna.KEY):

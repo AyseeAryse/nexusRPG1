@@ -5,6 +5,7 @@ from . import economic_ledger as ledger, freight_dividend, mineral_market, solar
 
 KEY = "ceres_local_food"
 FLAG = "NEXUS_CERES_LOCAL_FOOD_PILOT"
+LINER_FLAG = "NEXUS_CERES_RETURN_LINERS_PILOT"
 SERVICE = "Ceres:st07_food_contractor_receipts"
 PREFIX = "ceres:local-food:"
 LABELS = {
@@ -12,6 +13,7 @@ LABELS = {
     "proved": "Обследование подтвердило конечный пригодный запас воды. Производства пока нет.",
     "dry": "Обследование Цереры не подтвердило пригодный для опытного участка запас воды.",
     "fitting": "Оплачен монтаж опытного участка. Использована местная оснастка, пайки ещё не приняты.",
+    "fitting_liners": "Для стенда Цереры приняты каркасы из оплаченных рудных поставок. Ремонтные лоты не забирали.",
     "ready": "Опытный участок Цереры прошёл приёмку. Выпуск зависит от воды, смеси и бюджета.",
 }
 FIELDS = ("survey_days","fitting_days","survey_cost","fitting_cost","crop_cost","crop",
@@ -26,7 +28,9 @@ def install(s,m):
     if (any(type(cfg[k]) is not int or cfg[k] <= 0 for k in FIELDS)
             or any(cfg[k] % days for k in ("survey_days","fitting_days"))
             or cfg["crop"] > m["cfg"]["production"]["belt_food_to_run"]
-            or cfg["nutrient_cap"] < 2 * cfg["crop"] or not cfg["basis"]):
+            or cfg["nutrient_cap"] < 2 * cfg["crop"] or not cfg["basis"]
+            or (cfg.get("return_liners") and type(cfg.get("lots_per_liner")) is not int)
+            or (cfg.get("return_liners") and cfg["lots_per_liner"] <= 0)):
         raise ValueError("Invalid ST-07 food trial")
     ledger.open_account(s.economic_ledger,SERVICE,0,cfg["basis"])
     m[KEY] = {"phase":"candidate","due":None,"surveyed":None,"fitted":None,
@@ -49,6 +53,27 @@ def can_pay(s,m,cost):
 def pay(s,m,key,minute,amount,note):
     tag = PREFIX + key
     ledger.transfer(s.economic_ledger,tag,payer(m),SERVICE,amount,minute,note,tag)
+
+
+def proved_liners(m):
+    """Frames were shipped around actual, accepted ore, not forged from the ore.
+
+    Each site qualifies a frame only after a whole contract block. Fractional
+    blocks from different sites are not pooled. Nobody in the ordinary spare
+    market accepts these as certified pressure or transport equipment.
+    """
+    policy = m["cfg"][KEY]
+    if not policy.get("return_liners"):
+        return 0
+    sites = m.get(mineral_market.KEY, {}).get("sites", {})
+    return sum(site["received"] // policy["lots_per_liner"] for site in sites.values())
+
+
+def frame_supply(m):
+    cfg = m["cfg"][KEY]
+    if cfg.get("return_liners"):
+        return proved_liners(m) - m["totals"].get("st07_used_liners",0) >= cfg["parts"]
+    return m["stock"]["belt_parts"] >= cfg["part_floor"] + cfg["parts"]
 
 
 def procure(s,m,day,minute,inc):
@@ -74,13 +99,18 @@ def procure(s,m,day,minute,inc):
         pay(s,m,"survey",minute,cfg["survey_cost"],LABELS["survey"])
         x.update(phase="survey",due=day+cfg["survey_days"],surveyed=day)
         return "survey"
-    if phase == "proved" and st["belt_parts"] >= cfg["part_floor"] + cfg["parts"]:
+    if phase == "proved" and frame_supply(m):
         if can_pay(s,m,cfg["fitting_cost"] + cfg["crop_cost"] * 2):
-            pay(s,m,"fit",minute,cfg["fitting_cost"],LABELS["fitting"])
-            st["belt_parts"] -= cfg["parts"]
-            inc(m,"st07_fitted_parts",cfg["parts"])
+            if cfg.get("return_liners"):
+                pay(s,m,"fit",minute,cfg["fitting_cost"],
+                    "Оплачена приёмка стенда на каркасах фактически принятых рудных поставок")
+                inc(m,"st07_used_liners",cfg["parts"])
+            else:
+                pay(s,m,"fit",minute,cfg["fitting_cost"],LABELS["fitting"])
+                st["belt_parts"] -= cfg["parts"]
+                inc(m,"st07_fitted_parts",cfg["parts"])
             x.update(phase="fitting",due=day+cfg["fitting_days"],fitted=day)
-            return "fitting"
+            return "fitting_liners" if cfg.get("return_liners") else "fitting"
     return None
 
 
@@ -121,7 +151,8 @@ def public(m):
     if x is None:
         return None
     return {"phase":x["phase"],"accepted":m["totals"].get("made_belt_local_food",0),
-            "due":None if x["due"] is None else x["due"]-m["epoch"]}
+            "due":None if x["due"] is None else x["due"]-m["epoch"],
+            **({"frames":m["totals"]["st07_used_liners"]} if m["totals"].get("st07_used_liners") else {})}
 
 
 def check(s,m):
@@ -153,6 +184,8 @@ def check(s,m):
             seen[k] = (day,row["amount"])
         expenses += row["amount"]
     viable = x["proved"] is not None and x["proved"] >= cfg["minimum_water"]
+    fitted = cfg["parts"] if x["fitted"] is not None else 0
+    liners = t.get("st07_used_liners",0)
     return {KEY:seen == expected and harvests == x["harvests"]
             and harvests <= produced <= harvests*cfg["crop"]
             and (x["proved"] is None or x["proved"] == sample(s.id,cfg))
@@ -160,5 +193,7 @@ def check(s,m):
             and x["nutrients"] == x["recovered"]-2*produced
             and 0 <= x["nutrients"] <= cfg["nutrient_cap"]
             and x["recovered"] <= t.get("eaten_belt_food",0)
-            and t.get("st07_fitted_parts",0) == (cfg["parts"] if x["fitted"] is not None else 0)
+            and liners == (fitted if cfg.get("return_liners") else 0)
+            and liners <= proved_liners(m)
+            and t.get("st07_fitted_parts",0) == (0 if cfg.get("return_liners") else fitted)
             and ledger.balance(s.economic_ledger,SERVICE) == expenses}

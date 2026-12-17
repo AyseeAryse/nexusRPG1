@@ -2037,6 +2037,7 @@ async function renderWorldPanel(container, refresh = false) {
                 const status = {candidate:'Разведка не начата', survey:'Обследование идёт', dry:'Пригодная вода не подтверждена',
                     proved:'Вода подтверждена, площадка не введена', fitting:'Монтаж и испытания',
                     ready:'Участок допущен к работе', depleted:'Подтверждённый запас воды исчерпан'};
+                if (trial.frames) line('Монтаж: возвратные каркасы — ' + trial.frames + '. Ремонтные лоты не списаны.');
                 line('Продовольственный участок Цереры: ' + (status[trial.phase] || 'нет данных') +
                     ' · принято местных партий: ' + (trial.accepted || 0) +
                     (trial.due == null ? '' : ' · следующая проверка день ' + trial.due));
