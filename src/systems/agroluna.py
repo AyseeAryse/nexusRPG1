@@ -1,6 +1,6 @@
 """NF31 pilot terraces: paid production, local ration floor, physical kit wear."""
 
-from . import economic_ledger as ledger, freight_dividend
+from . import agroluna_local as refit, economic_ledger as ledger, freight_dividend
 
 KEY = "agroluna"
 FARM = "NF31:pilot_terraces"
@@ -60,13 +60,16 @@ def cycle(s, m, day, minute, increment):
     made = min(cfg["crop"], max(0, cfg["stock_max"] + cfg["home_rations"] - st["moon_food"]))
     j = s.economic_ledger
     # No claim on L-01 repair kits: these modules live in a separate farm store.
-    if not (state["charges"] or st["moon_farm_kits"]) or ledger.balance(j, FARM) < cfg["cost"]:
+    if not (state["charges"] or st["moon_farm_kits"] or refit.ready(m)) or ledger.balance(j, FARM) < cfg["cost"]:
         made = 0
     if made:
         if not state["charges"]:
-            st["moon_farm_kits"] -= 1
-            increment(m,"used_moon_farm_kits",1)
-            state["charges"] = cfg["kit_life"]
+            if st["moon_farm_kits"]:
+                st["moon_farm_kits"] -= 1
+                increment(m,"used_moon_farm_kits",1)
+                state["charges"] = cfg["kit_life"]
+            else:
+                state["charges"] = refit.use(m)
         state["charges"] -= 1
         ref = f"solar:nf31-harvest:{day}"
         ledger.transfer(j, ref, FARM, EXPENSES, cfg["cost"], minute,
@@ -95,6 +98,7 @@ def terms(s, m, lane):
         # A new kit needs five cycles to arrive. Do not stockpile finance in
         # spares: wait until forecast cover is short and allow one in transit.
         cover = state["charges"] + m["stock"]["moon_farm_kits"] * cfg["kit_life"]
+        cover += refit.ready(m) * m["cfg"].get(refit.KEY, {}).get("cycles", 0)
         lead = -(-lane["days"] // m["cfg"]["cycle_days"])
         if cover > lead or any(x["cargo"] == "farm_kits" for x in m["orders"]):
             return None
@@ -183,5 +187,6 @@ def check(s, m):
             "nf31_stock": st["moon_food"] == opening["moon_food"] + g("made_moon_food",0)
             - g("eaten_moon_food",0) - g("sent_moon_food",0)
             and st["moon_farm_kits"] == opening["moon_farm_kits"] + g("received_moon_farm_kits",0) - g("used_moon_farm_kits",0),
-            "nf31_wear": m[KEY]["charges"] == g("used_moon_farm_kits",0) * cfg["kit_life"] - g("moon_harvests",0)
+            "nf31_wear": m[KEY]["charges"] == g("used_moon_farm_kits",0) * cfg["kit_life"]
+            + m.get(refit.KEY, {}).get("used", 0) * m["cfg"].get(refit.KEY, {}).get("cycles", 0) - g("moon_harvests",0)
             and ledger.balance(j,EXPENSES) == cfg["cost"] * g("moon_harvests",0)}
