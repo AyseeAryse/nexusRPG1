@@ -2036,6 +2036,7 @@ async function renderWorldPanel(container, refresh = false) {
                 const reuse = trade.ceres_water_loop;
                 line(reuse.line + ' Всего принято единиц воды: ' + reuse.accepted +
                     (reuse.due == null ? '' : ' · проверка: день ' + reuse.due));
+                if (reuse.payer === 'workshop') line('Очистка воды: из заработанной выручки мастерских Цереры.');
             }
             if (trade.ceres_ration_cofinance?.last) {
                 const support = trade.ceres_ration_cofinance;

@@ -6,6 +6,9 @@ FLAG = "NEXUS_CERES_RATION_COFINANCE_PILOT"
 FREIGHT_FLAG = "NEXUS_CERES_WORKSHOP_FREIGHT_PILOT"
 FREIGHT = "st07:inputs:"
 TRANSIT = "ST07:nutrient_transit_escrow"
+WATER_FLAG = "NEXUS_CERES_WORKSHOP_WATER_PILOT"
+TREAT = "ceres:water-loop:treat:"
+WATER_SERVICE = "Ceres:st07_water_service_receipts"
 SPONSOR = "Ceres:energy_and_workshop_receipts"
 PREFIX = "ceres:st07-workshop-cofinance:"
 WORK = "solar:workshop:"
@@ -25,12 +28,14 @@ def install(m):
     m[KEY] = {"earned": 0, "paid": 0, "cycles": 0, "last": None}
     if terms.get("nutrient_freight"):
         m[KEY]["freight"] = {"held": 0, "returned": 0}
+    if terms.get("water_service"):
+        m[KEY]["water_paid"] = 0
 
 
 def available(s, m):
     book = m[KEY]
     freight = book.get("freight", {})
-    used = book["paid"] + freight.get("held", 0) - freight.get("returned", 0)
+    used = book["paid"] + freight.get("held", 0) - freight.get("returned", 0) + book.get("water_paid", 0)
     earned_share = book["earned"] * m["cfg"][KEY]["receipt_pct"] // 100
     return min(ledger.balance(s.economic_ledger, SPONSOR), earned_share - used)
 
@@ -89,16 +94,18 @@ def check(s, m):
     config, j = m["cfg"][KEY], s.economic_ledger
     operator = m["cfg"]["operating_accounts"]["belt"]
     installed = m["ceres_water_loop"]["installed"]
-    earned_cash = paid = cycles = held = returned = 0
+    earned_cash = paid = cycles = held = returned = treated_cash = 0
     last = None
     def phase(k):
         # Refund at dawn; rations before work; terminal closes after work.
         if k.startswith(FREIGHT):
-            return 0 if k.endswith(":refund") else 3
+            return 0 if k.endswith(":refund") else 4
+        if k.startswith(TREAT):
+            return 3
         return 2 if k.startswith(WORK) else 1
 
     def supported(k, row):
-        return (k.startswith((WORK, PREFIX)) or k.startswith(FREIGHT) and
+        return (k.startswith((WORK, PREFIX)) or k.startswith((FREIGHT,TREAT)) and
                 (row["payer"] == SPONSOR or row["payee"] == SPONSOR))
 
     entries = ((k, row) for k, row in j["entries"].items() if supported(k,row))
@@ -113,11 +120,19 @@ def check(s, m):
                 return {KEY: False}
             earned_cash += cash
             continue
+        if k.startswith(TREAT):
+            if ("water_paid" not in book or installed is None or day <= installed
+                    or (row["payer"], row["payee"]) != (SPONSOR, WATER_SERVICE)
+                    or paid + held - returned + treated_cash + cash + m["cfg"]["ceres_local_food"]["crop_cost"]
+                    > earned_cash * config["receipt_pct"] // 100):
+                return {KEY: False}
+            treated_cash += cash
+            continue  # The water ledger checks the paid volume and its due date.
         if k.startswith(FREIGHT):
             if "freight" not in book or installed is None or day < installed:
                 return {KEY: False}
             if (k.endswith(":hold") and (row["payer"], row["payee"]) == (SPONSOR, TRANSIT)
-                    and paid + held - returned + cash + m["cfg"]["ceres_local_food"]["crop_cost"]
+                    and paid + held - returned + treated_cash + cash + m["cfg"]["ceres_local_food"]["crop_cost"]
                     <= earned_cash * config["receipt_pct"] // 100):
                 held += cash
             elif (k.endswith(":refund") and (row["payer"], row["payee"]) == (TRANSIT, SPONSOR)):
@@ -133,7 +148,7 @@ def check(s, m):
                 or invoice["minute"] != row["minute"]
                 or invoice["payer_before"] != row["payee_after"]
                 or not 0 < cash <= config["cycle_cap"]
-                or paid + held - returned + cash > earned_cash * config["receipt_pct"] // 100):
+                or paid + held - returned + treated_cash + cash > earned_cash * config["receipt_pct"] // 100):
             return {KEY: False}
         paid += cash
         cycles += 1
@@ -141,4 +156,6 @@ def check(s, m):
     expected = {"earned": earned_cash, "paid": paid, "cycles": cycles, "last": last}
     if config.get("nutrient_freight"):
         expected["freight"] = {"held": held, "returned": returned}
+    if config.get("water_service"):
+        expected["water_paid"] = treated_cash
     return {KEY: book == expected and 0 <= returned <= held}
