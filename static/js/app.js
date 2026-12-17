@@ -2032,6 +2032,11 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
             if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.ceres_water_loop) {
+                const reuse = trade.ceres_water_loop;
+                line(reuse.line + ' Всего принято единиц воды: ' + reuse.accepted +
+                    (reuse.due == null ? '' : ' · проверка: день ' + reuse.due));
+            }
             if (trade.ceres_nutrient_corridor) line(trade.ceres_nutrient_corridor.line);
             if (trade.ceres_local_food) {
                 const trial = trade.ceres_local_food;

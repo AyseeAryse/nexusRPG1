@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import ceres_food, ceres_nutrients, agroluna, agroluna_local, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery, solar_restart
+from . import ceres_food, ceres_nutrients, ceres_water_loop, agroluna, agroluna_local, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery, solar_restart
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -57,6 +57,9 @@ def install(s, spec):
         solar[ceres_food.KEY]["return_liners"] = True
     if environ.get(ceres_nutrients.FLAG) != "1" or ceres_food.KEY not in solar:
         solar.pop(ceres_nutrients.KEY,None)
+    if (environ.get(ceres_water_loop.FLAG) != "1"
+            or not solar.get(ceres_food.KEY,{}).get("return_liners")):
+        solar.pop(ceres_water_loop.KEY,None)
     if agroluna.KEY in solar and environ.get(agroluna.CADENCE_FLAG) == "1":
         solar[agroluna.KEY]["stock_cadence"] = True
     if environ.get(agroluna_local.FLAG) != "1" or not solar.get(agroluna.KEY):
@@ -165,6 +168,11 @@ def shape(s, key, original):
             config[ceres_food.KEY] = terms
         if feed := values.get(ceres_nutrients.KEY):
             config[ceres_nutrients.KEY] = deepcopy(feed)
+        if water_loop := values.get(ceres_water_loop.KEY):
+            terms = deepcopy(water_loop)
+            for key in ("install","treat"):
+                terms[key+"_cost"] = operating(terms.pop(key+"_bill"))
+            config[ceres_water_loop.KEY] = terms
         earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         if values.get("mars_water_recovery"):
             config["mars_water_recovery"] = deepcopy(values["mars_water_recovery"])

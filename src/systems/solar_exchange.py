@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, agroluna_local, mars_reclaim, earth_spares, garden_docket
-from . import ceres_food, ceres_nutrients
+from . import ceres_food, ceres_nutrients, ceres_water_loop
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
@@ -97,6 +97,7 @@ def install(state, spec, routes, zones, day):
     restart.install(state, m)
     ceres_food.install(state, m)
     ceres_nutrients.install(state, m)
+    ceres_water_loop.install(state, m)
     agroluna.install(state, m)
     agroluna_local.install(state, m)
     mars_reclaim.install(state, m)
@@ -302,7 +303,9 @@ def production(s, m, day, *, transitions=None):
             retire_mars_part(m)
     stock["mars_food"] += crop
     amount(m, "made_mars_food", crop)
-    ceres_food.harvest(s, m, day, moment(day), amount)
+    previous=m["totals"].get("made_belt_local_food",0)
+    if accepted:=ceres_food.harvest(s,m,day,moment(day),amount):
+        ceres_water_loop.collect(m,previous,previous+accepted)
     for key in ("mars", "belt"):
         rations = p[f"{key}_local_food"]
         ate = min(rations, stock[f"{key}_food"] if key == "mars" else restart.unreserved_food(m))
@@ -378,6 +381,7 @@ def open_day(s, day):
     watch.expire(s, m, moment(day))
     recent = accept(s, m, day)
     ceres_nutrients.receive(s, m, day, moment(day))
+    ceres_water_loop.receive(m,day)
     ore_arrivals = minerals.receive(s, m, day, moment(day))
     treasury.collect(s, m, ore_arrivals or (), day, moment(day))
     report = None
@@ -506,6 +510,7 @@ def open_day(s, day):
         dividends = dividend.distribute(s, m, moment(day))
         if dividends:
             report["freight_dividend"] = dividends
+        ceres_water_loop.procure(s,m,day)
         if local_food := ceres_food.procure(s, m, day, moment(day), amount):
             report[ceres_food.KEY] = local_food
         if local := m.get(ceres_food.KEY, {}).get("last"):
@@ -731,6 +736,8 @@ def view(s):
     if (inputs := m.get(ceres_nutrients.KEY)) and inputs["last"] and key in ("earth","moon","belt"):
         data[ceres_nutrients.KEY] = {**inputs["last"],"accepted":inputs["accepted"],
                                      "line":ceres_nutrients.TEXT[inputs["last"]["stage"]]}
+    if key=="belt" and (loop:=ceres_water_loop.public(m)) is not None:
+        data[ceres_water_loop.KEY]=loop
     if key in ("mars","belt"):
         data["food_stock"] = m["stock"][f"{key}_food"]
         data["shortage"] = m[f"{key}_unfed"]
@@ -919,6 +926,7 @@ def check(s):
         **restart.check(s, m),
         **ceres_food.check(s, m),
         **ceres_nutrients.check(s, m),
+        **ceres_water_loop.check(s, m),
         **agroluna.check(s, m),
         **agroluna_local.check(s, m),
         **mars_reclaim.check(s, m),

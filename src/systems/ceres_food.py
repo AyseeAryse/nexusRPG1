@@ -190,7 +190,8 @@ def check(s,m):
             and harvests <= produced <= harvests*cfg["crop"]
             and ("ceres_nutrient_corridor" in m or not x.get("imported",0))
             and (x["proved"] is None or x["proved"] == sample(s.id,cfg))
-            and x["water"] == ((x["proved"] if viable else 0)-produced) >= 0
+            and x["water"] == ((x["proved"] if viable else 0)
+                +m.get("ceres_water_loop",{}).get("accepted",0)-produced) >= 0
             and x["nutrients"] == x["recovered"]+x.get("imported",0)-2*produced
             and 0 <= x["nutrients"] <= cfg["nutrient_cap"]+x.get("imported",0)
             and x["recovered"] <= t.get("eaten_belt_food",0)
