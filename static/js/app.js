@@ -2043,7 +2043,11 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' ₡, оператор — ' + support.last.operator
                     + ' ₡. Циклов с доплатой: ' + support.cycles + '.');
             }
-            if (trade.ceres_nutrient_corridor) line(trade.ceres_nutrient_corridor.line);
+            if (trade.ceres_nutrient_corridor) {
+                const freight = trade.ceres_nutrient_corridor;
+                line(freight.line);
+                if (freight.payer === 'workshop') line('Фрахт смеси: из заработанной выручки мастерских Цереры.');
+            }
             if (trade.ceres_local_food) {
                 const trial = trade.ceres_local_food;
                 const status = {candidate:'Разведка не начата', survey:'Обследование идёт', dry:'Пригодная вода не подтверждена',

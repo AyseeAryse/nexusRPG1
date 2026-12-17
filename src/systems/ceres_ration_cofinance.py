@@ -3,6 +3,9 @@ from . import economic_ledger as ledger, freight_dividend
 
 KEY = "ceres_ration_cofinance"
 FLAG = "NEXUS_CERES_RATION_COFINANCE_PILOT"
+FREIGHT_FLAG = "NEXUS_CERES_WORKSHOP_FREIGHT_PILOT"
+FREIGHT = "st07:inputs:"
+TRANSIT = "ST07:nutrient_transit_escrow"
 SPONSOR = "Ceres:energy_and_workshop_receipts"
 PREFIX = "ceres:st07-workshop-cofinance:"
 WORK = "solar:workshop:"
@@ -20,6 +23,29 @@ def install(m):
             or not terms["basis"]):
         raise ValueError("Invalid ST-07 ration cofinance terms")
     m[KEY] = {"earned": 0, "paid": 0, "cycles": 0, "last": None}
+    if terms.get("nutrient_freight"):
+        m[KEY]["freight"] = {"held": 0, "returned": 0}
+
+
+def available(s, m):
+    book = m[KEY]
+    freight = book.get("freight", {})
+    used = book["paid"] + freight.get("held", 0) - freight.get("returned", 0)
+    earned_share = book["earned"] * m["cfg"][KEY]["receipt_pct"] // 100
+    return min(ledger.balance(s.economic_ledger, SPONSOR), earned_share - used)
+
+
+def may_buy_inputs(s, m, cost):
+    book = m.get(KEY, {})
+    # One physically useful lot and a separately affordable later harvest.
+    # Don't book capital projects or water treatment through this account.
+    return ("freight" in book and m["ceres_water_loop"]["installed"] is not None
+            and m["ceres_local_food"]["water"] * 2 >= m["cfg"]["ceres_nutrient_corridor"]["lot"]
+            and available(s, m) >= cost + m["cfg"]["ceres_local_food"]["crop_cost"])
+
+
+def count_freight(m, leg, amount):
+    m[KEY]["freight"][leg] += amount
 
 
 def earned(m, amount):
@@ -38,9 +64,7 @@ def cover(s, m, operator, day, minute, invoice):
     floor = freight_dividend.protected_cash(m)
     free = max(0, ledger.balance(j, operator) - floor)
     needed = invoice - free
-    available = min(config["cycle_cap"], ledger.balance(j, SPONSOR),
-                    book["earned"] * config["receipt_pct"] // 100 - book["paid"])
-    if not 0 < needed <= available:
+    if not 0 < needed <= min(config["cycle_cap"], available(s, m)):
         return False
     ledger.transfer(j, f"{PREFIX}{day}", SPONSOR, operator, needed, minute,
                     "Доля заработка мастерских в оплате принятых пайков своей смене",
@@ -65,12 +89,20 @@ def check(s, m):
     config, j = m["cfg"][KEY], s.economic_ledger
     operator = m["cfg"]["operating_accounts"]["belt"]
     installed = m["ceres_water_loop"]["installed"]
-    earned_cash = paid = cycles = 0
+    earned_cash = paid = cycles = held = returned = 0
     last = None
-    entries = ((k, row) for k, row in j["entries"].items() if k.startswith((WORK, PREFIX)))
-    # The workshop works only after the rations have been issued. Its earnings
-    # at the same minute aren't yet eligible for that harvest.
-    for k, row in sorted(entries, key=lambda x: (x[1]["minute"], x[0].startswith(WORK))):
+    def phase(k):
+        # Refund at dawn; rations before work; terminal closes after work.
+        if k.startswith(FREIGHT):
+            return 0 if k.endswith(":refund") else 3
+        return 2 if k.startswith(WORK) else 1
+
+    def supported(k, row):
+        return (k.startswith((WORK, PREFIX)) or k.startswith(FREIGHT) and
+                (row["payer"] == SPONSOR or row["payee"] == SPONSOR))
+
+    entries = ((k, row) for k, row in j["entries"].items() if supported(k,row))
+    for k, row in sorted(entries, key=lambda x: (x[1]["minute"], phase(x[0]))):
         day, minute = divmod(row["minute"], 1440)
         if minute != 480 or any(row.get(key) for key in ("imported", "payer_external", "payee_external")):
             return {KEY: False}
@@ -81,6 +113,18 @@ def check(s, m):
                 return {KEY: False}
             earned_cash += cash
             continue
+        if k.startswith(FREIGHT):
+            if "freight" not in book or installed is None or day < installed:
+                return {KEY: False}
+            if (k.endswith(":hold") and (row["payer"], row["payee"]) == (SPONSOR, TRANSIT)
+                    and paid + held - returned + cash + m["cfg"]["ceres_local_food"]["crop_cost"]
+                    <= earned_cash * config["receipt_pct"] // 100):
+                held += cash
+            elif (k.endswith(":refund") and (row["payer"], row["payee"]) == (TRANSIT, SPONSOR)):
+                returned += cash
+            else:
+                return {KEY: False}
+            continue  # The route independently verifies each escrow reference and amount.
         invoice_key = f"{HARVEST}{day}"
         invoice = j["entries"].get(invoice_key)
         if (installed is None or day <= installed or k != f"{PREFIX}{day}"
@@ -89,9 +133,12 @@ def check(s, m):
                 or invoice["minute"] != row["minute"]
                 or invoice["payer_before"] != row["payee_after"]
                 or not 0 < cash <= config["cycle_cap"]
-                or paid + cash > earned_cash * config["receipt_pct"] // 100):
+                or paid + held - returned + cash > earned_cash * config["receipt_pct"] // 100):
             return {KEY: False}
         paid += cash
         cycles += 1
         last = {"day": day, "workshop": cash, "operator": invoice["amount"] - cash}
-    return {KEY: book == {"earned": earned_cash, "paid": paid, "cycles": cycles, "last": last}}
+    expected = {"earned": earned_cash, "paid": paid, "cycles": cycles, "last": last}
+    if config.get("nutrient_freight"):
+        expected["freight"] = {"held": held, "returned": returned}
+    return {KEY: book == expected and 0 <= returned <= held}
