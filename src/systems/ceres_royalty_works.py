@@ -1,6 +1,6 @@
 """A share of settled mining royalties replenishes the civic works fund."""
 
-from . import economic_ledger as ledger, regional_work
+from . import ceres_fiscal, economic_ledger as ledger, regional_work
 
 KEY = "royalty_works"
 PREFIX = "ceres:royalty-works:"
@@ -25,15 +25,12 @@ def close(s, m, t, fund, day, minute):
     w = t.get(KEY)
     if w is None or (w["last"] is not None and w["last"]["day"] >= day):
         return None
-    cfg, j = t["cfg"], s.economic_ledger
+    j = s.economic_ledger
     if w["first_day"] is None:
         w["first_day"] = day
-    royalty = t["royalties"] - w["cleared"]
-    maximum = min(royalty * cfg[KEY]["pct"] // 100, w["cap"])
-    pending = next((p["survey_cost"] for p in cfg["prospects"] if p["id"] not in t["program"]), 0)
-    protected = cfg["reserve"] + cfg["common_service"] + pending
-    free = 0 if t["arrears"] else max(0, ledger.balance(j, fund) - protected)
-    paid = min(maximum, free)
+    fiscal = ceres_fiscal.liquidity(t, ledger.balance(j, fund))
+    preview = ceres_fiscal.civic_preview(t, w, fiscal["civic_capacity"])
+    royalty, maximum, paid = (preview[k] for k in ("royalties", "maximum", "indicative_payment"))
     if paid:
         ref = PREFIX + str(day)
         ledger.transfer(j, ref, fund, regional_work.account(m["ports"]["belt"]["planet"], "fund"),

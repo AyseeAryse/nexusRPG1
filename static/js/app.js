@@ -2061,8 +2061,8 @@ async function renderWorldPanel(container, refresh = false) {
                 const budget = trade.treasury;
                 line('Остаток сметы промышленного узла: ' + budget.balance + ' ₡ · резерв: ' + budget.reserve + ' ₡');
                 line('Роялти и сборы: ' + (budget.royalties + budget.fees) + ' ₡ · разведка: ' + budget.survey_spend + ' ₡ · содержание: ' + budget.public_costs + ' ₡');
-                if (budget.public_arrears || budget.assessed_site_dues) {
-                    line('Просрочка: казна ' + budget.public_arrears + ' ₡ · участки ' + budget.assessed_site_dues + ' ₡');
+                if (budget.public_arrears) {
+                    line('Просрочка фонда по содержанию: ' + budget.public_arrears + ' ₡');
                 }
                 const statuses = {survey:'в разведке', proved:'запас подтверждён', operating:'введён', barren:'запас не подтвердился'};
                 if (budget.cofund) {
@@ -2201,6 +2201,27 @@ function addPublicAccounts(container, initiallyOpen = false) {
                 for (const row of book.receipt_types) add(card, 'p', row.label + ': +' + cash(row.amount));
                 for (const row of book.payment_types) add(card, 'p', row.label + ': −' + cash(row.amount));
                 for (const row of book.separate_facts) add(card, 'p', row.label + ': ' + row.amount + ' ' + row.unit);
+                const fiscal = book.fiscal_position;
+                if (fiscal) {
+                    add(card, 'strong', 'Что фонд может потратить');
+                    add(card, 'p', 'Просрочено к оплате: ' + cash(fiscal.service_payable)
+                        + ' · план на следующее содержание: ' + cash(fiscal.next_service_plan)
+                        + ' · защищённый резерв: ' + cash(fiscal.reserve_floor) + '.');
+                    add(card, 'p', 'Долги операторов не входят в кассу и не раскрываются.');
+                    if (fiscal.cash_reconciled) {
+                        add(card, 'p', 'После просрочки: ' + cash(fiscal.cash_after_payable)
+                            + ' · предел на разведку: ' + cash(fiscal.survey_capacity)
+                            + ' · защита следующей разведки: ' + cash(fiscal.next_survey_plan) + '.');
+                        if (fiscal.maintenance_shortfall) add(card, 'p', 'Не хватает на содержание: '
+                            + cash(fiscal.maintenance_shortfall) + '.');
+                        if (fiscal.civic) add(card, 'p', 'Районным сменам при текущем остатке: до '
+                            + cash(fiscal.civic.indicative_payment) + '. Не обещание выплаты.');
+                    } else {
+                        add(card, 'p', 'Доступные к расходованию суммы скрыты до сверки кассы.');
+                    }
+                    if (!fiscal.royalty_reconciled) add(card, 'p', 'Роялти не сверены с принятыми поставками.');
+                    add(card, 'p', 'Частные концессии, рудные запасы и стоимость инфраструктуры не включены в кассу фонда.');
+                }
                 body.append(card);
             }
             if (report.concessions?.length) {

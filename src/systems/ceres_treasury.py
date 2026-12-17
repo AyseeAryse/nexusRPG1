@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from src.content.origin_context import is_magnate
 
-from . import economic_ledger as ledger, mineral_market as mineral, ceres_royalty_works as civic
+from . import ceres_fiscal, economic_ledger as ledger, mineral_market as mineral, ceres_royalty_works as civic
 
 FILE = "CERES_TREASURY_2387.json"
 KEY = "treasury"
@@ -215,8 +215,8 @@ def survey_quote(s, m, v, t):
     p = next((p for p in cfg["prospects"] if p["id"] not in t["program"]), None)
     if p is None:
         return None
-    free = ledger.balance(s.economic_ledger, FUND) - cfg["reserve"] - t["arrears"] - cfg["common_service"]
-    return p, max(0, free)
+    liquidity = ceres_fiscal.liquidity(t, ledger.balance(s.economic_ledger, FUND))
+    return p, liquidity["survey_capacity"]
 
 
 def _cost_shares(s, m):
@@ -431,7 +431,6 @@ def public(s, m):
                        if cofund else None),
             "policy": t["cfg"]["policy"], "balance":ledger.balance(s.economic_ledger,FUND),
             "reserve": t["cfg"]["reserve"], "public_arrears":t["arrears"],
-            "assessed_site_dues": sum(r.get("fee_arrears", 0) for r in m[mineral.KEY]["sites"].values()),
             "royalties":t["royalties"], "fees":t["fees"], "public_costs":t["services"],
             "survey_spend":t["survey_spend"], "transfers":t["assets"],
             **({"civic_works":dict(t[civic.KEY]["last"])} if t.get(civic.KEY,{}).get("last") else {}),

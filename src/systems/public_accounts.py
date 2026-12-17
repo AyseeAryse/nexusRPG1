@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from . import ceres_title, ceres_treasury, charter_budget, lunar_filters, market_network, mineral_market, polar_procurement, regional_work
+from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, market_network, mineral_market, polar_procurement, regional_work
 
 DAY = 1440
 WINDOW = 30
@@ -96,11 +96,7 @@ def _scopes(s):
             and loc.get("city") == m["ports"]["belt"]["city"]
             and (t := ceres_treasury.state(m))):
         mr = m[mineral_market.KEY]
-        facts = [
-            _fact("Защищённый резерв (минимум сметы)", t["cfg"]["reserve"]),
-            _fact("Собственная просрочка к оплате", t["arrears"]),
-            _fact("Просрочка операторов к получению", sum(r.get("fee_arrears", 0) for r in mr["sites"].values())),
-        ]
+        facts = []
         if t["next_dues"] is not None:
             facts.append(_fact("Руда на складе узла (не имущество фонда)", m["stock"]["belt_ore"] + mr["ore"], "партий"))
         scopes.append((
@@ -131,9 +127,26 @@ def view(s, now):
     replay = {key: j["accounts"][key]["opening"] for key in group_for}
     sums = {name: {"in": defaultdict(int), "out": defaultdict(int),
                    "last_in": 0, "last_out": 0, "internal": 0, "cross_in": 0, "cross_out": 0} for name, _, _, _ in scopes}
+    treasury = ceres_treasury.state(s.solar_exchange) if titles is not None else None
+    royalty_rate = treasury["cfg"]["royalty_pct"] if treasury is not None else 0
+    verified_royalty = 0
+    royalty_mismatch = False
     for key, row in j["entries"].items():
         if titles is not None:
             titles.include(key, row)
+            if key.endswith(":royalty") and row["payee"] == ceres_treasury.FUND and not row.get("payee_external"):
+                ref = row["reference"]
+                accepted = j["entries"].get(ref + ":accepted")
+                if (key == ref + ":royalty" and accepted and not row.get("payer_external")
+                        and not accepted.get("payee_external") and not accepted.get("payer_external")
+                        and not row.get("imported") and not accepted.get("imported")
+                        and accepted["reference"] == ref and accepted["payer"] == mineral_market.ESCROW
+                        and accepted["payee"] == row["payer"]
+                        and accepted["minute"] == row["minute"]
+                        and row["amount"] == accepted["amount"] * royalty_rate // 100):
+                    verified_royalty += row["amount"]
+                else:
+                    royalty_mismatch = True
         payer = None if row.get("payer_external") else group_for.get(row["payer"])
         payee = None if row.get("payee_external") else group_for.get(row["payee"])
         if not (payer or payee):
@@ -182,6 +195,21 @@ def view(s, now):
             "payment_types": [_fact(label, fact["out"][key]) for key, label in SPENDS.items() if fact["out"].get(key)],
             "accounts": rows, "separate_facts": facts,
         })
+        if name == "industrial_charter":
+            position = ceres_fiscal.liquidity(treasury, cash)
+            # Even aggregate operator arrears can reveal a single private
+            # debtor by comparing successive statements against public titles.
+            position["operator_receivables"] = "outside_public_scope"
+            position["cash_reconciled"] = books[-1]["balanced"]
+            position["royalty_reconciled"] = not royalty_mismatch and verified_royalty == treasury["royalties"]
+            if not position["cash_reconciled"]:
+                for key in ("cash_after_payable", "maintenance_shortfall", "survey_capacity", "civic_capacity"):
+                    position[key] = None
+            if (w := treasury.get(ceres_royalty_works.KEY)) is not None:
+                position["civic"] = (ceres_fiscal.civic_preview(treasury, w, position["civic_capacity"])
+                                     if position["cash_reconciled"] and position["royalty_reconciled"]
+                                     and 0 <= w["cleared"] <= treasury["royalties"] else None)
+            books[-1]["fiscal_position"] = position
         if name == "polar_supply" and (debt := market_network.loan_due(s.citylife[market_network.KEY])):
             books[-1]["separate_facts"] += [
                 _fact("Непогашенная ссуда перевозчика под бронь (не долг сметы)", debt["principal"]),
@@ -213,6 +241,14 @@ def route(e, action):
         label = "сверено" if b["balanced"] else "остаток расходится с проводками"
         lines.append(f"{b['title']}: {b['opening']} ₡ на старте, получено {b['received']} ₡, "
                      f"оплачено {b['paid']} ₡, остаток {b['cash']} ₡ ({label}).")
+        if pos := b.get("fiscal_position"):
+            lines.append(f"Просрочено по содержанию: {pos['service_payable']} ₡. "
+                         "Неоплаченные сборы операторов в кассу не входят; суммы закрыты.")
+            if pos["survey_capacity"] is not None:
+                lines.append(f"После содержания и резерва доступно до {pos['survey_capacity']} ₡ "
+                             "на разведку. Это предел, а не утверждённый платёж.")
+            else:
+                lines.append("Доступные к расходованию суммы скрыты до сверки кассы.")
         if debt := b.get("contract_credit"):
             lines.append(f"Ссуда перевозчика под бронь накладной: тело {debt['principal']} ₡, "
                          f"комиссия {debt['fee']} ₡ к приёмке. Это не дополнительный долг сметы.")
