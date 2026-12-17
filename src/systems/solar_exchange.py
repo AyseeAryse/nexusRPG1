@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, agroluna_local, mars_reclaim, earth_spares, garden_docket
-from . import ceres_food, ceres_nutrients, ceres_water_loop
+from . import ceres_food, ceres_nutrients, ceres_water_loop, ceres_ration_cofinance
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
@@ -18,7 +18,7 @@ DAY = 1440
 SOURCE = "Межпланетная торговая сводка"
 ESCROW = "Solar:shipment_escrow"
 AGRO_OPERATIONS = water.SOURCE
-BELT_OPERATIONS = "Ceres:energy_and_workshop_receipts"
+BELT_OPERATIONS = ceres_ration_cofinance.SPONSOR
 ROUTE_SERVICE = "Solar:inspection_and_maintenance_receipts"
 MC_SLOT_RESERVE = "Solar:mc_earmarked_slot_receipts"
 POINTS = {"mars":"MARS", "belt":"CERES", "earth":"EARTH", "moon":"LUNA"}
@@ -98,6 +98,7 @@ def install(state, spec, routes, zones, day):
     ceres_food.install(state, m)
     ceres_nutrients.install(state, m)
     ceres_water_loop.install(state, m)
+    ceres_ration_cofinance.install(m)
     agroluna.install(state, m)
     agroluna_local.install(state, m)
     mars_reclaim.install(state, m)
@@ -350,6 +351,7 @@ def production(s, m, day, *, transitions=None):
             ref = f"solar:workshop:{day}"
             ledger.transfer(j, ref, accounts["belt"], BELT_OPERATIONS, cost, moment(day),
                             "Оплачена добыча или переработка под принятые партии", ref)
+            ceres_ration_cofinance.earned(m, cost)
         stock["belt_scrap"] -= recycled
         stock["belt_ore"] -= new
         if purchased:
@@ -738,6 +740,8 @@ def view(s):
                                      "line":ceres_nutrients.TEXT[inputs["last"]["stage"]]}
     if key=="belt" and (loop:=ceres_water_loop.public(m)) is not None:
         data[ceres_water_loop.KEY]=loop
+    if key == "belt" and (cofinance := ceres_ration_cofinance.public(m)) is not None:
+        data[ceres_ration_cofinance.KEY] = cofinance
     if key in ("mars","belt"):
         data["food_stock"] = m["stock"][f"{key}_food"]
         data["shortage"] = m[f"{key}_unfed"]
@@ -927,6 +931,7 @@ def check(s):
         **ceres_food.check(s, m),
         **ceres_nutrients.check(s, m),
         **ceres_water_loop.check(s, m),
+        **ceres_ration_cofinance.check(s, m),
         **agroluna.check(s, m),
         **agroluna_local.check(s, m),
         **mars_reclaim.check(s, m),
