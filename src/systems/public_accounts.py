@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, market_network, mineral_market, polar_procurement, regional_work
+from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, lunar_fiscal, market_network, mineral_market, polar_procurement, regional_work
 
 DAY = 1440
 WINDOW = 30
@@ -223,6 +223,8 @@ def view(s, now):
         report["combined"]["balanced"] = all(b["balanced"] for b in books) and (
             report["combined"]["opening"] + report["combined"]["received"] - report["combined"]["paid"]
             == report["combined"]["cash"])
+    if any(b["id"] == "polar_charter" for b in books) and (mandates := lunar_fiscal.statement(s)):
+        report["national_appropriations"] = mandates
     if titles is not None:
         report["concessions"] = titles.rows()
     return report
@@ -255,6 +257,13 @@ def route(e, action):
         if (flow := b.get("interprogram")) is not None:
             lines.append(f"Переводы между программами: +{flow['received']} / −{flow['paid']} ₡. "
                          "Не новые доходы или выплаты из совокупной сметы.")
+    if report.get("national_appropriations"):
+        lines.append("Пять земных подписантов: отдельные сметы L-01, не общий капитал государств.")
+        for row in report["national_appropriations"]:
+            for p in row["programmes"]:
+                label = f"{row['actor']} · {p['label']}"
+                lines.append(f"{label}: перечислено {p['paid']} ₡, просрочка {p['overdue']} ₡."
+                             if p["verified"] else f"{label}: проводки не сверены.")
     for r in report.get("concessions", []):
         deal = r["last_transfer"]
         if deal:

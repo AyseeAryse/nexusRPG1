@@ -84,7 +84,10 @@ def shape(s, key, original):
             config.update(treasury_opening=values["treasury_opening"], maintenance_per_module=values["maintenance_per_module"])
             config["appropriation"].update(freight=values["freight_appropriation"], maintenance=values["maintenance_appropriation"])
             config["route"].update(**{n:values[n] for n in ("crew_per_voyage_day","port_fixed","handling_per_unit","carrier_working_cash")})
-            config["charter_cycle"]["amount"] = values["charter_assessment"]
+            cycle = config["charter_cycle"]
+            cycle["amount"] = values["charter_assessment"]
+            if "charter_base_term" in values:
+                cycle["base_term"] = values["charter_base_term"]
             if values.get("maintenance_sponsors"):
                 config["charter_cycle"]["sponsors"] = deepcopy(values["maintenance_sponsors"])
             if values.get("sponsor_review"):

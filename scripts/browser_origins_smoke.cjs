@@ -156,6 +156,15 @@ assert.equal((await state()).character.credits,militaryWallet);
 await worldNav.click();
 await p.locator('#side-panel-content').getByText(/общий объём выдачи не вырос/).waitFor();
 console.log('PASS soldier fixture: civilian decision, one real module reallocated, no payment');
+const lunarBook=p.locator('.public-accounts');
+await lunarBook.locator('summary').click();
+await lunarBook.getByText('Пять земных подписантов',{exact:true}).waitFor();
+const terms=(await api('/api/world/public-accounts')).national_appropriations;
+assert.equal(terms.length,5);
+assert.equal(terms[0].programmes[1].unassessed,37800);
+assert.ok(await lunarBook.getByText(/не начислено 37.800/).count());
+assert.doesNotMatch(await lunarBook.innerText(),/appropriated_polar_program/);
+console.log('PASS five appropriations: published mandate remaining; no internal account ids');
 assert.deepEqual(errs,[]);console.log('PASS all; action requests:',turns.length);
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

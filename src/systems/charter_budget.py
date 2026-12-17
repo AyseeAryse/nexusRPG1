@@ -20,7 +20,8 @@ def install(state, cfg, first_day):
     for actor, terms in sponsors.items():
         if (actor not in seats or actor == "JP" or not terms["basis"]
                 or any(type(terms[k]) is not int or terms[k] <= 0
-                       for k in ("opening", "installment", "term"))):
+                       for k in ("opening", "installment", "term"))
+                or not terms["term"] <= 120 or terms["installment"] * terms["term"] > terms["opening"]):
             raise ValueError("Invalid L-01 sponsor appropriation")
     review = cfg.get("sponsor_review")
     review_until = None
@@ -132,23 +133,29 @@ def contributions(state, day, treasury, maintenance, *, track_cures=False):
     out = []
     repaid = 0
     j = state.economic_ledger
-    while c["next_day"] <= day:
+    policy = c["policy"]
+    term = policy.get("base_term")
+    final_serial = max([term, *(x["term"] for x in policy.get("sponsors", {}).values())]) if term else None
+    while c["next_day"] is not None and c["next_day"] <= day:
         due = c["next_day"]
         repaid += _settle_due(c, j, maintenance, due)
-        c["next_day"] += c["policy"]["interval_days"]
         c["serial"] += 1
         serial = c["serial"]
-        amount = c["amount"]
-        key = f"{KEY}:assessment:{serial}"
-        paid = (serial not in c["policy"]["withhold_installments"]
-                and ledger.balance(j, treasury) >= amount)
-        c["calls"][key] = {"due": due, "amount": amount, "paid": amount if paid else 0,
-                           "reason": "paid" if paid else
-                           "withheld" if serial in c["policy"]["withhold_installments"] else "insufficient"}
-        if paid:
-            ledger.transfer(j, key, treasury, maintenance, amount, due * DAY + 480,
-                            "Периодический взнос подписанта на обслуживание", "WB-088:polar-appropriation")
-        out.append(paid)
+        c["next_day"] = None if serial == final_serial else due + policy["interval_days"]
+        if term is None or serial <= term:
+            amount = c["amount"]
+            key = f"{KEY}:assessment:{serial}"
+            paid = (serial not in policy["withhold_installments"]
+                    and ledger.balance(j, treasury) >= amount)
+            c["calls"][key] = {"due": due, "amount": amount, "paid": amount if paid else 0,
+                               "reason": "paid" if paid else
+                               "withheld" if serial in policy["withhold_installments"] else "insufficient"}
+            if paid:
+                ledger.transfer(j, key, treasury, maintenance, amount, due * DAY + 480,
+                                "Периодический взнос подписанта на обслуживание", "WB-088:polar-appropriation")
+            out.append(paid)
+            if serial == term:
+                c["base_closed_on"] = due
         out.extend(_apply_sponsors(c, j, serial, due, maintenance))
     repaid += _settle_due(c, j, maintenance, day)
     return (out, repaid) if track_cures else out
