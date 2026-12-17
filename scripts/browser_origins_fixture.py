@@ -1,4 +1,4 @@
-"""Isolated, local review server with eight reproducible campaign checkpoints."""
+"""Isolated, local review server with nine reproducible campaign checkpoints."""
 import argparse
 import importlib
 import os
@@ -14,6 +14,7 @@ CHECKPOINTS = {
     "qa-mars-utility": "Марс: оплата воды, смен и энергии",
     "qa-ceres-reserve": "Церера: выдача из реального пускового запаса",
     "qa-luna-nf31-refit": "NF31: местная оснастка без новой детали Цереры",
+    "qa-ceres-local-food": "Церера: платная приёмка местного продовольствия",
     "qa-solar-trainee": "Стажёр: подписанная наставником портовая практика",
 }
 
@@ -71,6 +72,7 @@ def build_review(scratch):
     from tests.test_magnate_concession import prepare
     from tests.test_lunar_service_review import prepare as prepare_review
     from tests.test_lunar_recovery import scenario as prepare_recovery
+    from tests.test_ceres_local_food import setup_trial as prepare_food
     from tests.test_ceres_reserve_release import prepare as prepare_release
     from tests.test_economic_scale import standard
     from tests.test_solar_exchange import local, step
@@ -84,6 +86,7 @@ def build_review(scratch):
     os.environ[lunar_recovery.FLAG] = "0"
     os.environ[solar_restart.RELIEF_FLAG] = "0"
     os.environ[agroluna_local.FLAG] = "0"
+    os.environ["NEXUS_CERES_LOCAL_FOOD_PILOT"] = "0"
     paths = dict(saves_dir=str(scratch / "saves"), db_dir=str(scratch / "db"),
                  economy_profile=True)
     api.app.config["NEXUS_REVIEW_MODE"] = True
@@ -146,6 +149,11 @@ def build_review(scratch):
         step(engine, 149)
         assert engine.save_game("qa-luna-nf31-refit")["success"]
         os.environ[agroluna_local.FLAG] = "0"
+        prepare_food(ctx, Environment())
+        engine = api.engine
+        step(engine, 329)
+        assert engine.save_game("qa-ceres-local-food")["success"]
+        os.environ["NEXUS_CERES_LOCAL_FOOD_PILOT"] = "0"
     api.engine = core.GameEngine(**paths)
     return api.app
 
