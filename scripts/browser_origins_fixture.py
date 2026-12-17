@@ -1,4 +1,4 @@
-"""Isolated, local review server with six reproducible campaign checkpoints."""
+"""Isolated, local review server with seven reproducible campaign checkpoints."""
 import argparse
 import importlib
 import os
@@ -13,6 +13,7 @@ CHECKPOINTS = {
     "qa-production-stoppage": "Марс: простой и его наблюдаемая причина",
     "qa-mars-utility": "Марс: оплата воды, смен и энергии",
     "qa-ceres-reserve": "Церера: выдача из реального пускового запаса",
+    "qa-solar-trainee": "Стажёр: подписанная наставником портовая практика",
 }
 
 
@@ -62,7 +63,9 @@ def build_review(scratch):
     # select the regular game's files. The connector is disabled in this process.
     from src.core import engine as core
     from src.ai import connector
-    from src.systems import economic_scale, lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
+    from src.systems import academic, citylife, economic_scale, lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
+    from tests.test_academic import choose
+    from tests.test_freight_watch import get_order
     from tests.test_magnate_concession import prepare
     from tests.test_lunar_service_review import prepare as prepare_review
     from tests.test_lunar_recovery import scenario as prepare_recovery
@@ -123,6 +126,17 @@ def build_review(scratch):
         step(engine, 239)
         assert engine.save_game("qa-ceres-reserve")["success"]
         os.environ.pop(solar_restart.RELIEF_FLAG, None)
+        ctx = (api, client, None, paths)
+        _, _, s, accepted = get_order(ctx)
+        engine = api.engine
+        s.character.update(specialization="SPEC_STUDENT", age=21)
+        assert academic.start(s, engine.streets, engine.kb.get_file(citylife.FILE), engine._campaign_minute())
+        for op in ("archive", "read", "return", "submit", "wait", "observatory", "practical"):
+            choose(ctx, op)
+        day = s.solar_exchange["last_day"]
+        step(engine, accepted["due"] - day)
+        local(engine, "farm")
+        assert engine.save_game("qa-solar-trainee")["success"]
     api.engine = core.GameEngine(**paths)
     return api.app
 

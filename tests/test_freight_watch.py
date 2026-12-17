@@ -173,6 +173,11 @@ def test_academy_and_pilot_share_one_budget_and_existing_cargo(game):
 
     now = e._campaign_minute()
     assert "Наставник подписал" in act(client, apprentice, streamed=True)["narrative"]
+    receipt = {"port": "Белый Сад", "paid": 60, "supervised": True}
+    assert client.get("/api/state").get_json()["academic_case"]["port_practicum"] == receipt
+    prompt = e._build_system_prompt("Где я прошёл практику?")
+    assert "практика: Белый Сад, наставник подписал ведомость, выплачено 60 ₡" in prompt
+    assert ref not in repr(receipt)
     assert s.character["credits"] == cash + 60
     pair = j["entries"][ref + ":watch-pay"], j["entries"][ref + ":watch-supervisor"]
     assert [(x["payee"], x["amount"], x["minute"]) for x in pair] == [
@@ -184,6 +189,17 @@ def test_academy_and_pilot_share_one_budget_and_existing_cargo(game):
     assert "error" in act(client, pilot)
     assert "error" in act(client, apprentice)
     assert s.character["credits"] == cash + 60
+    assert client.get("/api/state").get_json()["academic_case"]["port_practicum"] == receipt
+    from src.systems import economy_audit
+    sup = ref + ":watch-supervisor"
+    j = s.economic_ledger
+    row = j["entries"][sup]
+    j["entries"][sup] = {**row, "reference": "wrong-contract"}
+    assert ledger.reconcile(j)  # Cash alone doesn't prove a valid recorded internship.
+    assert not economy_audit.inspect(s)["checks"]["solar_supervised_practicum"]
+    assert "port_practicum" not in client.get("/api/state").get_json()["academic_case"]
+    j["entries"][sup] = row
+    assert economy_audit.inspect(s)["checks"]["solar_supervised_practicum"]
 
     s = reload_slot("both-roles")
     assert "120 ₡" in act(client, pilot)["narrative"]
@@ -206,3 +222,20 @@ def test_academy_and_pilot_share_one_budget_and_existing_cargo(game):
     assert "error" in act(client, apprentice, streamed=True)
     assert "error" in act(client, pilot)
     assert e._campaign_minute() == until and journal == after_npc
+
+
+def test_wrong_freight_reference_cannot_pay_out_a_reserved_watch(game):
+    api, client, s, part = get_order(game)
+    e, ref = api.engine, part["id"]
+    qualify(s)
+    step(e, 100)
+    local(e, "farm")
+    j = s.economic_ledger
+    freight = ref + ":freight"
+    j["entries"][freight] = {**j["entries"][freight], "reference": "wrong-contract"}
+    assert ledger.reconcile(j)
+    day, money = e._campaign_minute(), s.character["credits"]
+    for streamed in (False, True):
+        assert "error" in act(client, watch.PREFIX + ref, streamed=streamed)
+    assert e._campaign_minute() == day and s.character["credits"] == money
+    assert ref in s.solar_exchange[watch.KEY] and ref + ":watch-pay" not in j["entries"]
