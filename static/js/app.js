@@ -2020,6 +2020,15 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
             if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.reserve_release) {
+                const ration = trade.reserve_release;
+                line('Пусковой запас Цереры · в резерве: ' + ration.reserve_lots
+                    + ' · выдано населению за кампанию: ' + ration.issued_lots + ' партий.');
+                if (Number.isInteger(ration.last_day)) {
+                    line('День ' + ration.last_day + ' · населению выдано партий пайков: '
+                        + ration.last_lots + '. Промышленного перезапуска не было.');
+                }
+            }
             if (trade.material_recovery) {
                 const materials = trade.material_recovery;
                 line('Переплавка Белого Сада · списанных корпусов: ' + materials.discarded_cores

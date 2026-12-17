@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery
+from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery, solar_restart
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -51,6 +51,8 @@ def install(s, spec):
         solar.pop(mars_water_recovery.SETTLEMENT, None)
     if environ.get(lunar_recovery.FLAG) != "1":
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
+    if environ.get(solar_restart.RELIEF_FLAG) != "1":
+        solar.get(solar_restart.KEY, {}).pop(solar_restart.RELIEF, None)
     if integrated:
         # The engine loads saved rules, not a recomputation from current env.
         profile["preset"] = {"id": LIVING_PROFILE, "pilots": enabled, "blocked": blocked}
