@@ -9,7 +9,7 @@ from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
 from src.world.location import merge_location, planet_arrival
-from src.systems import civic_shift, civil_role, economic_scale, public_accounts
+from src.systems import ceres_company_accounts, civic_shift, civil_role, economic_scale, public_accounts
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
@@ -821,6 +821,14 @@ def api_world():
 @app.get("/api/world/public-accounts")
 def api_public_accounts():
     return jsonify(public_accounts.view(engine.state, engine._campaign_minute()))
+
+
+@app.get("/api/world/company-accounts")
+def api_company_accounts():
+    report = ceres_company_accounts.statement(engine.state)
+    if report is None:
+        return jsonify({"error": "Выписка здесь недоступна."}), 404
+    return jsonify(report), 200, {"Cache-Control": "no-store"}
 
 
 # ---- API: Knowledge Base ----
