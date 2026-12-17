@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery, solar_restart
+from . import agroluna, agroluna_local, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery, solar_restart
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -51,6 +51,8 @@ def install(s, spec):
         solar.pop(mars_water_recovery.SETTLEMENT, None)
     if environ.get(lunar_recovery.FLAG) != "1":
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
+    if environ.get(agroluna_local.FLAG) != "1" or not solar.get(agroluna.KEY):
+        solar.pop(agroluna_local.KEY, None)
     if environ.get(solar_restart.RELIEF_FLAG) != "1":
         solar.get(solar_restart.KEY, {}).pop(solar_restart.RELIEF, None)
     if integrated:
@@ -144,6 +146,10 @@ def shape(s, key, original):
             spec["cost"] = operating(spec.pop("bill"))
             config["mars_preventive_service"] = spec
         agroluna.shape(config, deepcopy(values.get("agroluna")))
+        if values.get(agroluna_local.KEY) and config.get(agroluna.KEY):
+            spec = deepcopy(values[agroluna_local.KEY])
+            spec["cost"] = operating(spec.pop("bill"))
+            config[agroluna_local.KEY] = spec
         earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         if values.get("mars_water_recovery"):
             config["mars_water_recovery"] = deepcopy(values["mars_water_recovery"])

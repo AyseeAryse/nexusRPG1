@@ -1,4 +1,4 @@
-"""Isolated, local review server with seven reproducible campaign checkpoints."""
+"""Isolated, local review server with eight reproducible campaign checkpoints."""
 import argparse
 import importlib
 import os
@@ -13,6 +13,7 @@ CHECKPOINTS = {
     "qa-production-stoppage": "Марс: простой и его наблюдаемая причина",
     "qa-mars-utility": "Марс: оплата воды, смен и энергии",
     "qa-ceres-reserve": "Церера: выдача из реального пускового запаса",
+    "qa-luna-nf31-refit": "NF31: местная оснастка без новой детали Цереры",
     "qa-solar-trainee": "Стажёр: подписанная наставником портовая практика",
 }
 
@@ -63,8 +64,9 @@ def build_review(scratch):
     # select the regular game's files. The connector is disabled in this process.
     from src.core import engine as core
     from src.ai import connector
-    from src.systems import academic, citylife, economic_scale, lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
+    from src.systems import academic, agroluna_local, citylife, economic_scale, lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
     from tests.test_academic import choose
+    from tests.test_agroluna_local import prepare as prepare_refit
     from tests.test_freight_watch import get_order
     from tests.test_magnate_concession import prepare
     from tests.test_lunar_service_review import prepare as prepare_review
@@ -81,6 +83,7 @@ def build_review(scratch):
     os.environ[mars_water_recovery.SETTLEMENT_FLAG] = "0"
     os.environ[lunar_recovery.FLAG] = "0"
     os.environ[solar_restart.RELIEF_FLAG] = "0"
+    os.environ[agroluna_local.FLAG] = "0"
     paths = dict(saves_dir=str(scratch / "saves"), db_dir=str(scratch / "db"),
                  economy_profile=True)
     api.app.config["NEXUS_REVIEW_MODE"] = True
@@ -137,6 +140,12 @@ def build_review(scratch):
         step(engine, accepted["due"] - day)
         local(engine, "farm")
         assert engine.save_game("qa-solar-trainee")["success"]
+        os.environ[agroluna_local.FLAG] = "1"
+        prepare_refit(ctx)
+        engine = api.engine
+        step(engine, 149)
+        assert engine.save_game("qa-luna-nf31-refit")["success"]
+        os.environ[agroluna_local.FLAG] = "0"
     api.engine = core.GameEngine(**paths)
     return api.app
 

@@ -819,7 +819,15 @@ async function showSaves() {
     showScreen('saves');
     const list = document.getElementById('saves-list');
     try {
-        const resp = await fetch('/api/saves');
+        let resp;
+        // A pending status/world refresh may briefly hold the engine lock.
+        // Retry only this idempotent read, never the save/load action.
+        for (let attempt = 0; attempt < 5; attempt++) {
+            resp = await fetch('/api/saves');
+            if (resp.status !== 409 || attempt === 4) break;
+            await sleep(80);
+        }
+        if (!resp.ok) throw new Error('Save catalog unavailable');
         const saves = await resp.json();
         if (saves.length === 0) { list.innerHTML = '<div class="empty-state">Нет сохранений</div>'; return; }
         list.innerHTML = '';
@@ -2024,6 +2032,12 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
             if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.agroluna_local_refit) {
+                const refit = trade.agroluna_local_refit;
+                line('NF31 · местных восстановлений оплачено: ' + refit.paid_refits + ' · установлено узлов: '
+                    + refit.fitted + ' · израсходовано партий лома: ' + refit.scrap_lots + '.');
+                if (Number.isInteger(refit.due)) line('Лунный узел на испытании до дня ' + refit.due + '.');
+            }
             if (trade.reserve_release) {
                 const ration = trade.reserve_release;
                 line('Пусковой запас Цереры · в резерве: ' + ration.reserve_lots

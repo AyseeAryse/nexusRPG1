@@ -7,7 +7,7 @@ never increment stock. Events do not need a hero or individual jobs.
 from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
-from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
+from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, agroluna_local, mars_reclaim, earth_spares, garden_docket
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
@@ -95,6 +95,7 @@ def install(state, spec, routes, zones, day):
     mars_rations.install(state, m)
     restart.install(state, m)
     agroluna.install(state, m)
+    agroluna_local.install(state, m)
     mars_reclaim.install(state, m)
     earth_spares.install(state, m)
     water.install(m)
@@ -377,6 +378,7 @@ def open_day(s, day):
     if day >= m["next_cycle"]:
         m["next_cycle"] += cfg["cycle_days"]
         reserve_used = m.get(restart.KEY, {}).get("used", 0)
+        lunar_refit_ready = agroluna_local.certify(m, day)
         lunar_crop = agroluna.cycle(s, m, day, moment(day), amount)
         prior_rebuilds = m["totals"].get("refurbished_mars_parts", 0)
         certified = materials.certify(m, day, amount)
@@ -479,6 +481,10 @@ def open_day(s, day):
             report["garden_docket"] = docket_event
         if lunar_crop is not None:
             report["agroluna"] = lunar_crop
+        if lunar_refit_ready:
+            report["nf31_refit_certified"] = True
+        if refit := agroluna_local.fund(s, m, day, moment(day)):
+            report["nf31_refit_order"] = refit
         if remanufacture:
             report["mars_refurbish_paid"] = remanufacture * cfg[mars_reclaim.KEY]["cost"]
         if reserve_used:
@@ -596,6 +602,11 @@ def feed(s):
             lines.append(f"Конкурс за окно Марс ↔ Церера: заявлено {contest['requested']} партий, "
                          f"погружено {contest['loaded']}, не прошли отбор {contest['deferred']}. "
                          f"В резерве до приёмки: {contest['premium']} ₡ надбавки на содержание маршрута.")
+        if key == "moon" and report.get("nf31_refit_certified"):
+            lines.append("NF31: местная оснастка прошла проверку. Это не поставка Цереры.")
+        if key == "moon" and (refit := report.get("nf31_refit_order")):
+            lines.append(f"NF31 оплатил местную перенастройку из лунного лома: {refit['paid']} ₡. "
+                         f"Испытание не раньше дня {refit['due']}; нового урожая пока нет.")
         if key == "moon" and (farm := report.get("agroluna")) is not None:
             lines.append(f"AgroLuna: собрано {farm['grown']} партий, выдано местным {farm['local']}, в местном резерве {farm['reserve']}.")
         if key == "mars" and (docket := report.get("garden_docket")):
@@ -734,6 +745,8 @@ def view(s):
         data["material_recovery"] = contract
     if key == "mars" and (service := preventive.public(m)) is not None:
         data[preventive.KEY] = service
+    if key == "moon" and (refit := agroluna_local.public(m)) is not None:
+        data[agroluna_local.KEY] = refit
     sector = minerals.overview(m)
     if sector and key == "belt":
         data["minerals"] = sector
@@ -760,6 +773,9 @@ def prompt(s):
     data = [f"{SOURCE} · {v['node']}. {v['role_note']}"]
     if rows:
         data.append(rows[-1]["text"])
+    if refit := v.get(agroluna_local.KEY):
+        data.append(f"NF31: оплаченных местных восстановлений {refit['paid_refits']}, "
+                    f"установленных узлов {refit['fitted']}; израсходовано партий лома {refit['scrap_lots']}.")
     if "food_stock" in v:
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
     if text := v.get("production_status_line"):
@@ -835,7 +851,7 @@ def check(s):
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
         "belt_scrap": opening["belt_scrap"] + g("received_belt_scrap",0) - g("used_scrap",0),
         "mars_scrap": opening["mars_scrap"] + g("recovered_mars_scrap",0) - g("refurbished_mars_parts",0) - g("sent_mars_scrap",0),
-        "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0) - lunar_recovery.lots(m),
+        "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0) - lunar_recovery.lots(m) - agroluna_local.scrap_used(m),
     }
     for cargo, origins, destinations in (
         ("food", ("mars", "moon"), ("belt", "earth")),
@@ -876,6 +892,7 @@ def check(s):
         **preventive.check(s, m),
         **restart.check(s, m),
         **agroluna.check(s, m),
+        **agroluna_local.check(s, m),
         **mars_reclaim.check(s, m),
         **earth_spares.check(s, m),
         **water.check(s, m, ESCROW),
