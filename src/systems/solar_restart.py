@@ -1,8 +1,10 @@
 """One finite joint restart: physically reserved food, parts, and working cash."""
 
-from . import economic_ledger as ledger, freight_tender as tender, mineral_market
+from . import ceres_treasury as treasury, economic_ledger as ledger, freight_tender as tender, mineral_market
 
 KEY = "restart_compact"
+RELIEF = "reserve_release"
+RELIEF_FLAG = "NEXUS_CERES_RESERVE_RELEASE_PILOT"
 ESCROW = "Solar:restart_working_cash_escrow"
 
 
@@ -14,8 +16,16 @@ def install(s, m):
             or type(cfg["reserve_below_ore"]) is not int or cfg["reserve_below_ore"] < 0
             or not cfg["basis"] or cfg["reserve_meals"] != m["cfg"]["production"]["belt_food_to_run"]):
         raise ValueError("Invalid restart compact")
+    if terms := cfg.get(RELIEF):
+        wait, cap = terms["wait_cycles"], terms["max_lots"]
+        if (type(wait) is not int or wait < 2 or type(cap) is not int
+                or not 0 < cap < cfg["reserve_meals"] or not terms["basis"]):
+            raise ValueError("Invalid civic release of Ceres restart provisions")
     ledger.open_account(s.economic_ledger, ESCROW, 0, cfg["basis"])
     m[KEY] = {"reserved": 0, "used": 0, "contract": None}
+    if cfg.get(RELIEF):
+        m[KEY][RELIEF] = {"blocked_since": None, "last": None, "released": 0,
+                          "earmarked": 0, "unlocked": 0}
 
 
 def unreserved_food(m):
@@ -57,7 +67,63 @@ def reserve(m, food_shortage):
         return
     p = m["cfg"]["production"]
     surplus = max(0, unreserved_food(m) - p["belt_local_food"])
-    r["reserved"] += min(surplus, m["cfg"][KEY]["reserve_meals"] - r["reserved"])
+    extra = min(surplus, m["cfg"][KEY]["reserve_meals"] - r["reserved"])
+    r["reserved"] += extra
+    if RELIEF in r:
+        r[RELIEF]["earmarked"] += extra
+
+
+def _potential(m):
+    """A conservative hold: physical stock, known deposits and dated freight."""
+    st = m["stock"]
+    mineral = m.get(mineral_market.KEY, {})
+    surveys = mineral.get(treasury.KEY, {}).get("program", {})
+    return (any(st[k] for k in ("belt_parts", "belt_ore", "belt_scrap"))
+            or mineral.get("ore") or mineral.get("orders")
+            or any(site["remaining"] for site in mineral.get("sites", {}).values())
+            or any(survey["status"] in ("survey", "proved") for survey in surveys.values())
+            or any(row["destination"] == "belt" and row["cargo"] in ("scrap", "food", "parts")
+                   for row in m["orders"]))
+
+
+def release(m, day, missing):
+    """Issue already reserved lots directly into unmet local allotments."""
+    r = m.get(KEY, {})
+    history = r.get(RELIEF)
+    if history is None:
+        return 0
+    if r["contract"] or not r["reserved"] or not missing or _potential(m):
+        history["blocked_since"] = None
+        return 0
+    if history["blocked_since"] is None:
+        history["blocked_since"] = day
+        return 0
+    terms = m["cfg"][KEY][RELIEF]
+    if day - history["blocked_since"] < terms["wait_cycles"] * m["cfg"]["cycle_days"]:
+        return 0
+    if history["last"] and history["last"]["day"] == day:
+        return 0
+    qty = min(missing, r["reserved"], terms["max_lots"])
+    r["reserved"] -= qty
+    history["released"] += qty
+    history["last"] = {"day": day, "qty": qty}
+    return qty
+
+
+def public_release(m):
+    r = m.get(KEY, {})
+    if history := r.get(RELIEF):
+        last = history["last"]
+        return {"issued_lots": history["released"], "reserve_lots": r["reserved"],
+                "last_day": last["day"] - m["epoch"] if last else None,
+                "last_lots": last["qty"] if last else 0}
+    return None
+
+
+def release_line(qty):
+    return (f"Церера: населению из пускового запаса выдано партий пайков: {qty}. "
+            "Промышленного перезапуска не было.")
+
 
 
 def proposal(s, m, cost, ore, safety_cash, day):
@@ -102,6 +168,8 @@ def dispatch(s, m, cap, day, minute, parts_markup, maintenance_floor):
     if advance:
         ledger.transfer(j, ref + ":hold", belt, ESCROW, advance, minute,
                         "Зарезервирован оборотный аванс под фактическую доставку пусковых деталей", ref)
+    if RELIEF in r:
+        r[RELIEF]["unlocked"] += r["reserved"]
     r["reserved"] = 0  # rejoin physical free inventory; do not discard it
     r["contract"] = {"ref": ref, "remaining": claim, "principal": claim, "advance": advance,
                      "started": day, "accepted": None, "paid": 0}
@@ -186,7 +254,18 @@ def check(s, m):
     held = c["advance"] if in_transit else 0
     paid = sum(row["amount"] for row in j["entries"].values()
                if c and row["reference"] == c["ref"] and row["id"].endswith(":restart-setoff"))
-    return {"solar_restart_meals": 0 <= r["reserved"] <= min(m["stock"]["belt_food"],m["cfg"][KEY]["reserve_meals"]),
+    history = r.get(RELIEF)
+    release_audit = {}
+    if history is not None:
+        last = history["last"]
+        release_audit["ceres_restart_reserve_movement"] = (
+            history["earmarked"] == r["reserved"] + r["used"] + history["released"] + history["unlocked"]
+            and 0 <= history["released"] <= m["totals"].get("eaten_belt_food", 0)
+            and (history["released"] == 0 if last is None
+                 else 0 < last["qty"] <= min(history["released"], m["cfg"][KEY][RELIEF]["max_lots"])
+                 and m["epoch"] <= last["day"] <= m["last_day"]))
+    return {**release_audit,
+            "solar_restart_meals": 0 <= r["reserved"] <= min(m["stock"]["belt_food"],m["cfg"][KEY]["reserve_meals"]),
             "solar_restart_contract": ledger.balance(j, ESCROW) == held
             and len(pending) == int(in_transit)
             and (not c or c["principal"] == paid + c["remaining"] and c["paid"] == paid and c["remaining"] >= 0)}

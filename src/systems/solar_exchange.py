@@ -306,6 +306,7 @@ def production(s, m, day, *, transitions=None):
             restart.proposal(s, m, p["mars_crop_operating_cost"] * 2, viable_ore,
                              dividend.protected_cash(m), day)
             ate += restart.meals(m, ate)
+            ate += restart.release(m, day, rations - ate)
         stock[f"{key}_food"] -= ate
         m[f"{key}_unfed"] = rations - ate
         amount(m, f"eaten_{key}_food", ate)
@@ -382,6 +383,8 @@ def open_day(s, day):
         maintenance_before = (m[preventive.KEY].copy() if preventive.KEY in m else {})
         transitions = {}
         crop, parts, ration_receipt = production(s, m, day, transitions=transitions)
+        release = m.get(restart.KEY, {}).get(restart.RELIEF, {}).get("last")
+        civic_rations = release["qty"] if release and release["day"] == day else 0
         remanufacture = m["totals"].get("refurbished_mars_parts", 0) - prior_rebuilds
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
         treasury.cycle(s, m, day, moment(day))
@@ -480,6 +483,8 @@ def open_day(s, day):
             report["mars_refurbish_paid"] = remanufacture * cfg[mars_reclaim.KEY]["cost"]
         if reserve_used:
             report["restart_meals"] = reserve_used
+        if civic_rations:
+            report["civic_restart_meals"] = civic_rations
         if ration_receipt is not None:
             report["mars_rations"] = ration_receipt
         dividends = dividend.distribute(s, m, moment(day))
@@ -612,6 +617,8 @@ def feed(s):
             lines.append("Белый Сад: начата оплаченная переработка списанных корпусов; готового узла ещё нет.")
         if key == "belt" and report.get("restart_meals"):
             lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
+        if key == "belt" and report.get("civic_restart_meals"):
+            lines.append(restart.release_line(report["civic_restart_meals"]))
         port_share = report.get("freight_dividend", {}).get(key, {})
         if port_share.get("paid"):
             lines.append(f"В фонд дополнительных смен порта поступило {port_share['paid']} ₡ с принятого фрахта.")
@@ -701,6 +708,8 @@ def view(s):
             data["retail_packs"] = retail_food(m,key)
             data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
+        if key == "belt" and (release := restart.public_release(m)):
+            data[restart.RELIEF] = release
         if key == "belt" and data["shortage"]:
             # Arrival-only reports don't replace the previous dispatch window.
             window = next((r for r in reversed(m["reports"]) if "belt_unfed" in r), {})
@@ -757,6 +766,10 @@ def prompt(s):
         if not rows or text not in rows[-1]["text"]:
             data.append(text)
     data.extend(line for line in v.get("food_window_lines", ()) if not rows or line not in rows[-1]["text"])
+    if (release := v.get(restart.RELIEF)) and release["last_lots"]:
+        line = f"День {release['last_day']}: " + restart.release_line(release["last_lots"])
+        if not rows or restart.release_line(release["last_lots"]) not in rows[-1]["text"]:
+            data.append(line)
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
     if (docket := v.get("garden_docket")) is not None:
