@@ -51,6 +51,8 @@ def install(s, spec):
         solar.pop(mars_water_recovery.SETTLEMENT, None)
     if environ.get(lunar_recovery.FLAG) != "1":
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
+    if agroluna.KEY in solar and environ.get(agroluna.CADENCE_FLAG) == "1":
+        solar[agroluna.KEY]["stock_cadence"] = True
     if environ.get(agroluna_local.FLAG) != "1" or not solar.get(agroluna.KEY):
         solar.pop(agroluna_local.KEY, None)
     if environ.get(solar_restart.RELIEF_FLAG) != "1":

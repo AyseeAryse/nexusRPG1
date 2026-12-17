@@ -3,6 +3,7 @@
 from . import agroluna_local as refit, economic_ledger as ledger, freight_dividend
 
 KEY = "agroluna"
+CADENCE_FLAG = "NEXUS_AGROLUNA_STOCK_CADENCE_PILOT"
 FARM = "NF31:pilot_terraces"
 EXPENSES = "NF31:power_water_and_grower_receipts"
 
@@ -59,6 +60,13 @@ def cycle(s, m, day, minute, increment):
         state["opened"] = day
     made = min(cfg["crop"], max(0, cfg["stock_max"] + cfg["home_rations"] - st["moon_food"]))
     j = s.economic_ledger
+    # When viable stock already covers the current and next home issue and one
+    # food pallet, a replenishment cycle would prepay storage instead of food
+    # demand. Nothing is sold in advance and no wear/cash is charged for waiting.
+    paused_for_stock = bool(cfg.get("stock_cadence") and
+                            st["moon_food"] >= 2 * cfg["home_rations"] + cfg["food_per_pallet"])
+    if paused_for_stock:
+        made = 0
     # No claim on L-01 repair kits: these modules live in a separate farm store.
     if not (state["charges"] or st["moon_farm_kits"] or refit.ready(m)) or ledger.balance(j, FARM) < cfg["cost"]:
         made = 0
@@ -80,7 +88,8 @@ def cycle(s, m, day, minute, increment):
     local = min(st["moon_food"], cfg["home_rations"])
     st["moon_food"] -= local
     increment(m,"eaten_moon_food",local)
-    return {"grown":made,"local":local,"unfed":cfg["home_rations"]-local,"reserve":min(cfg["home_rations"],st["moon_food"])}
+    return {"grown":made,"local":local,"unfed":cfg["home_rations"]-local,"reserve":min(cfg["home_rations"],st["moon_food"]),
+            **({"stock_hold": True} if paused_for_stock else {})}
 
 
 def terms(s, m, lane):

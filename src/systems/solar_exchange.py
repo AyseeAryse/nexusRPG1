@@ -609,6 +609,8 @@ def feed(s):
                          f"Испытание не раньше дня {refit['due']}; нового урожая пока нет.")
         if key == "moon" and (farm := report.get("agroluna")) is not None:
             lines.append(f"AgroLuna: собрано {farm['grown']} партий, выдано местным {farm['local']}, в местном резерве {farm['reserve']}.")
+            if farm.get("stock_hold"):
+                lines.append("NF31 выдаёт пайки из имеющегося запаса. Новый цикл не оплачен и оснастка не расходуется.")
         if key == "mars" and (docket := report.get("garden_docket")):
             lines.append("Закупочная комиссия Белого Сада: " + garden_docket.MESSAGES[docket["reason"]])
             if docket.get("decision"):
