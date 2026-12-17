@@ -1,7 +1,7 @@
 """Optional ST-07 pilot: survey, finite material, and paid local acceptance."""
 from hashlib import sha256
 
-from . import economic_ledger as ledger, freight_dividend, mineral_market, solar_restart
+from . import ceres_ration_cofinance as cofinance, economic_ledger as ledger, freight_dividend, mineral_market, solar_restart
 
 KEY = "ceres_local_food"
 FLAG = "NEXUS_CERES_LOCAL_FOOD_PILOT"
@@ -123,7 +123,9 @@ def harvest(s,m,day,minute,inc):
     home = m["cfg"]["production"]["belt_local_food"]
     missing = max(0,home - solar_restart.unreserved_food(m))
     made = min(cfg["crop"],missing,x["water"],x["nutrients"]//2)
-    if not made or not can_pay(s,m,cfg["crop_cost"]):
+    if not made or f"{PREFIX}harvest:{day}" in s.economic_ledger["entries"]:
+        return 0
+    if not can_pay(s,m,cfg["crop_cost"]) and not cofinance.cover(s,m,payer(m),day,minute,cfg["crop_cost"]):
         return 0
     pay(s,m,f"harvest:{day}",minute,cfg["crop_cost"],
         "Церера: приняты местные партии; оплачены энергия, работа и проверка")

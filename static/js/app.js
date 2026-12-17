@@ -2037,6 +2037,12 @@ async function renderWorldPanel(container, refresh = false) {
                 line(reuse.line + ' Всего принято единиц воды: ' + reuse.accepted +
                     (reuse.due == null ? '' : ' · проверка: день ' + reuse.due));
             }
+            if (trade.ceres_ration_cofinance?.last) {
+                const support = trade.ceres_ration_cofinance;
+                line('Принятые пайки: мастерские оплатили ' + support.last.workshop
+                    + ' ₡, оператор — ' + support.last.operator
+                    + ' ₡. Циклов с доплатой: ' + support.cycles + '.');
+            }
             if (trade.ceres_nutrient_corridor) line(trade.ceres_nutrient_corridor.line);
             if (trade.ceres_local_food) {
                 const trial = trade.ceres_local_food;
