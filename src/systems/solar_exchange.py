@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, agroluna_local, mars_reclaim, earth_spares, garden_docket
-from . import ceres_food
+from . import ceres_food, ceres_nutrients
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
@@ -96,6 +96,7 @@ def install(state, spec, routes, zones, day):
     mars_rations.install(state, m)
     restart.install(state, m)
     ceres_food.install(state, m)
+    ceres_nutrients.install(state, m)
     agroluna.install(state, m)
     agroluna_local.install(state, m)
     mars_reclaim.install(state, m)
@@ -376,6 +377,7 @@ def open_day(s, day):
     cfg = m["cfg"]
     watch.expire(s, m, moment(day))
     recent = accept(s, m, day)
+    ceres_nutrients.receive(s, m, day, moment(day))
     ore_arrivals = minerals.receive(s, m, day, moment(day))
     treasury.collect(s, m, ore_arrivals or (), day, moment(day))
     report = None
@@ -463,6 +465,10 @@ def open_day(s, day):
                     m["wear"][tender.ROUTE] += relief["qty"]
                     m["orders"].append(relief)
                     sent.append(relief)
+        if nutrients := ceres_nutrients.dispatch(s,m,day,cap.get(ceres_nutrients.ROUTE,0)):
+            sent.append(nutrients)
+            cap[ceres_nutrients.ROUTE] -= 1
+            m["wear"][ceres_nutrients.ROUTE] += 1
         report = {"day":day, "closed":sorted(blocked), "available_after_dispatch":cap,
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
@@ -589,7 +595,7 @@ def label(m, key):
 
 
 def goods(cargo):
-    return {"food":"пайки (партии)", "parts":"ремкомплекты (партии)", "scrap":"возвратный лом (партии)", "farm_kits":"оснастка теплиц (комплекты)"}[cargo]
+    return {"food":"пайки (партии)", "parts":"ремкомплекты (партии)", "scrap":"возвратный лом (партии)", "farm_kits":"оснастка теплиц (комплекты)", "nutrients":"сухая питательная смесь"}[cargo]
 
 
 def feed(s):
@@ -722,6 +728,9 @@ def view(s):
                        **({"price":r["unit_price"]} if r.get("unit_price") else {})}
                       for r in pending[:8]],
     }
+    if (inputs := m.get(ceres_nutrients.KEY)) and inputs["last"] and key in ("earth","moon","belt"):
+        data[ceres_nutrients.KEY] = {**inputs["last"],"accepted":inputs["accepted"],
+                                     "line":ceres_nutrients.TEXT[inputs["last"]["stage"]]}
     if key in ("mars","belt"):
         data["food_stock"] = m["stock"][f"{key}_food"]
         data["shortage"] = m[f"{key}_unfed"]
@@ -909,6 +918,7 @@ def check(s):
         **preventive.check(s, m),
         **restart.check(s, m),
         **ceres_food.check(s, m),
+        **ceres_nutrients.check(s, m),
         **agroluna.check(s, m),
         **agroluna_local.check(s, m),
         **mars_reclaim.check(s, m),

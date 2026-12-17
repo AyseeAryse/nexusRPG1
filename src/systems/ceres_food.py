@@ -141,7 +141,7 @@ def harvest(s,m,day,minute,inc):
 def collect(m,issued):
     x = m.get(KEY)
     if x and x["phase"] in ("fitting","ready") and issued:
-        n = min(issued,m["cfg"][KEY]["nutrient_cap"]-x["nutrients"])
+        n = min(issued,max(0,m["cfg"][KEY]["nutrient_cap"]-x["nutrients"]))
         x["nutrients"] += n
         x["recovered"] += n
 
@@ -188,10 +188,11 @@ def check(s,m):
     liners = t.get("st07_used_liners",0)
     return {KEY:seen == expected and harvests == x["harvests"]
             and harvests <= produced <= harvests*cfg["crop"]
+            and ("ceres_nutrient_corridor" in m or not x.get("imported",0))
             and (x["proved"] is None or x["proved"] == sample(s.id,cfg))
             and x["water"] == ((x["proved"] if viable else 0)-produced) >= 0
-            and x["nutrients"] == x["recovered"]-2*produced
-            and 0 <= x["nutrients"] <= cfg["nutrient_cap"]
+            and x["nutrients"] == x["recovered"]+x.get("imported",0)-2*produced
+            and 0 <= x["nutrients"] <= cfg["nutrient_cap"]+x.get("imported",0)
             and x["recovered"] <= t.get("eaten_belt_food",0)
             and liners == (fitted if cfg.get("return_liners") else 0)
             and liners <= proved_liners(m)

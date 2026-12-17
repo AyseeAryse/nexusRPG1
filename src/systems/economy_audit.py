@@ -55,7 +55,7 @@ def inspect(state):
         accuracy["module_custody"] = (
             m["initial_modules"] + m["produced"] == m["available_modules"] + m["received"] + m["in_transit"]
             and m["initial_cores"] == m["cores"] + m["produced"])
-        accuracy["capacity"] = all(0 <= row["filter_points"] + row["food_points"] <= row["capacity"]
+        accuracy["capacity"] = all(0 <= row["filter_points"] + row["food_points"] + row.get("nutrient_points",0) <= row["capacity"]
                                    for row in m["reports"])
     accuracy.update(local_payroll.audit(state))
     accuracy.update(local_payroll.audit_assignments(state))

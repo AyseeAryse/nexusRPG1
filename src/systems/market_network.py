@@ -359,6 +359,8 @@ def received_filters(state, day):
 def close(state, day):
     m = active(state, day)
     if m:
+        from . import ceres_nutrients
+        ceres_nutrients.after_terminal(state,day,m["report"])
         m["reports"] = (m["reports"] + [m["report"]])[-6:]
 
 
@@ -381,6 +383,8 @@ def feed(state):
             bits.append("Оборотная ссуда перевозчика по этой партии погашена после приёмки.")
         if r.get("food_waiting"):
             bits.append(f"Нью-Токио ждёт районные рационы: {r['food_waiting']} партий не прошли перегрузку.")
+        if r.get("nutrient_points"):
+            bits.append("После обычных заказов одно свободное место заняла партия сухой смеси.")
         if r.get("food_accepted"):
             bits.append(f"В Нью-Токио принято партий рационов: {r['food_accepted']}.")
         if r.get("filters_waiting"):
@@ -403,7 +407,7 @@ def public_market(state, local_tariff=None):
     if not last or state.current_location.get("planet") not in {"Земля", "Луна"}:
         return None
     view = {"window": last["day"] - m["epoch"], "limit": last["capacity"],
-            "used": last["filter_points"] + last["food_points"]}
+            "used": last["filter_points"] + last["food_points"] + last.get("nutrient_points",0)}
     if local_tariff is not None:
         o = state.orbit
         view["local"] = {"label": "Рационы", "stock": o["stock"], "shortage": o["short"],
