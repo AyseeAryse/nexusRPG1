@@ -1,5 +1,19 @@
 """Owner's cash statement for one project company, not a valuation or public book."""
-from . import ceres_treasury as title, mineral_market as ore
+from . import ceres_treasury as title, economic_ledger as ledger, mineral_market as ore
+
+PERIOD = 90 * 1440
+ACTION = "Выплатить дивиденды Цереры · "
+PREFIX = "ceres:venture-distribution:"
+
+
+def _floor(t, site, deal):
+    cycles = 2 * (site["lot_limit"] * site["work_cost"] + t["cfg"]["site_fee"])
+    return max(deal["reserve"], cycles)
+
+
+def _room(income, paid, balance, floor):
+    operating = income["accepted_ore"] - paid["extraction"] - paid["royalty"] - paid["site_fees"]
+    return max(0, min(balance - floor, operating // 2 - paid["dividends"]))
 
 
 def _exact(j, key, payer, payee, reference):
@@ -12,9 +26,20 @@ def _exact(j, key, payer, payee, reference):
     return None
 
 
-def statement(s):
-    company = title.investment(s)
-    if company is None or s.character.get("age", 0) < 18:
+def statement(s, *, audit=False):
+    if audit:
+        m = s.solar_exchange or {}
+        t = title.state(m)
+        deal = t and t.get(title.ACQUISITION)
+        if not deal:
+            return None
+        site = next(p for p in m[ore.KEY]["cfg"]["sites"] if p["id"] == deal["site"])
+        rec = m[ore.KEY]["sites"][site["id"]]
+        company = {"name":site["label"], "holding":title.owner(site,rec) == title.VENTURE,
+                   "operating_cash":s.economic_ledger["accounts"].get(title.VENTURE,{}).get("balance")}
+    else:
+        company = title.investment(s)
+    if company is None or (not audit and s.character.get("age", 0) < 18):
         return None
     m, j = s.solar_exchange, s.economic_ledger
     t = title.state(m)
@@ -27,7 +52,9 @@ def statement(s):
         return result
 
     income = dict(capital=0, accepted_ore=0, disposal_cash=0, other=0)
-    paid = dict(acquisition=0, extraction=0, royalty=0, site_fees=0, other=0)
+    paid = dict(acquisition=0, extraction=0, royalty=0, site_fees=0, dividends=0, other=0)
+    last_distribution = deal["minute"]
+    floor = _floor(t, site, deal)
     balance = accepted = awaiting = 0
     ref = deal["ref"]
     mine = f"solar:mineral:{site['id']}:"
@@ -92,6 +119,15 @@ def statement(s):
                 paid["royalty"] += amount
             else:
                 return result
+        elif key.startswith(PREFIX):
+            minute = row["minute"]
+            if (key != f"{PREFIX}{site['id']}:{minute}"
+                    or row["reference"] != ref or not debit or row["payee"] != title.WALLET
+                    or not row.get("payee_external") or minute - last_distribution < PERIOD
+                    or amount != _room(income, paid, row[before], floor)):
+                return result
+            paid["dividends"] += amount
+            last_distribution = minute
         elif debit and (key.startswith(charter) or key.startswith(asset) and key.endswith(":cure")):
             if not _exact(j, key, owner, title.FUND, key.removesuffix(":cure") if key.endswith(":cure") else key):
                 return result
@@ -114,10 +150,61 @@ def statement(s):
         "known_operating_cash_flow": known_operating, "accepted_lots": accepted,
         "reserved_at_buyer": awaiting, "remaining_lots": plot["remaining"] if company["holding"] else None,
         "site_arrears": plot.get("fee_arrears", 0) if company["holding"] else None,
+        "distribution": {
+            "floor":floor,
+            "earliest_minute":last_distribution + PERIOD,
+            "limit": _room(income, paid, balance, floor)
+                if company["holding"] and not plot.get("suspended") and not plot.get("fee_arrears") else 0,
+        },
     }
 
 
+def _offer(e, r):
+    from . import solar_exchange
+
+    if not r or not r["verified"] or e.combat_engine.in_combat:
+        return None
+    s = e.state
+    p = r["distribution"]
+    m = s.solar_exchange
+    now = e._campaign_minute()
+    if (not p["limit"] or now < p["earliest_minute"]
+            or not all(s.current_location.get(k) == value for k,value in m["ports"]["belt"].items())
+            or now + title.MINUTES >= solar_exchange.moment(m["last_day"] + 1)):
+        return None
+    return {"amount":p["limit"], "action":f"{ACTION}{now}:{p['limit']}"}
+
+
+def view(e):
+    row = statement(e.state)
+    if row and row["verified"]:
+        row["distribution"]["offer"] = _offer(e, row)
+    return row
+
+
+def _distribute(e, action):
+    s = e.state
+    r = statement(s)
+    quote = _offer(e, r)
+    if not quote or quote["action"] != action:
+        return {"error":"Выплата недоступна: проверка кассы, долга или срока не пройдена. Обнови выписку в порту.",
+                "game_state":e._get_client_state()}
+    t = title.state(s.solar_exchange)
+    deal = t[title.ACQUISITION]
+    minute = e._campaign_minute() + title.MINUTES
+    amount = quote["amount"]
+    ledger.transfer(s.economic_ledger, f"{PREFIX}{deal['site']}:{minute}", title.VENTURE,
+                    title.WALLET, amount, minute, "Оплаченные дивиденды из собранной выручки", deal["ref"],
+                    recipient_wallet=s.character)
+    s.conversation_history.append({"role":"user", "content":"Оформить дивиденды компании"})
+    return e._finish_timed_action("Выплата дивидендов компании",
+        f"Компания выплатила {amount} ₡ из заработанного остатка. Личный кошелёк пополнен. "
+        f"Неприкосновенная оборотка: {r['distribution']['floor']} ₡.", title.MINUTES)
+
+
 def route(e, action):
+    if action.startswith(ACTION):
+        return _distribute(e, action)
     if action.lower().rstrip(".!?") not in ("выписка моей компании", "открыть выписку моей компании"):
         return None
     r = statement(e.state)
@@ -133,7 +220,7 @@ def route(e, action):
             f"Добыча {p['extraction']} ₡, роялти {p['royalty']} ₡, сборы {p['site_fees']} ₡. "
             f"Ещё {r['reserved_at_buyer']} ₡ удерживает покупатель до приёмки, это не выручка. "
             f"В кассе компании {r['cash']} ₡, не в личном кошельке. "
-            "Это движение денег, не оценка компании и не дивиденды."
+            f"Уже выплаченные дивиденды: {p['dividends']} ₡. Это движение денег, не оценка компании."
         )
         if a["disposal_cash"]:
             line += f" При передаче прав прежней компании перечислено {a['disposal_cash']} ₡."

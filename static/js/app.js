@@ -2242,7 +2242,19 @@ function addCompanyAccounts(parent) {
             if (a.other || p.other) add('Прочие проводки: +' + cash(a.other) + ' / −' + cash(p.other));
             add('У покупателя до приёмки: ' + cash(r.reserved_at_buyer) + ' · в кассе компании: ' + cash(r.cash));
             if (r.holding) add('Руда на участке: ' + r.remaining_lots + ' партий · просрочено по сборам: ' + cash(r.site_arrears));
-            add('Это движение денег, не оценка компании и не дивиденды.');
+            add('Уже выплаченные дивиденды: ' + cash(p.dividends) + ' · защищённая оборотка: ' + cash(r.distribution.floor));
+            add('Это движение денег, не оценка компании.');
+            const offer = r.distribution.offer;
+            if (offer) {
+                const pay = document.createElement('button');
+                pay.type = 'button';
+                pay.className = 'world-action';
+                pay.textContent = 'Выплатить дивиденды: ' + cash(offer.amount);
+                pay.onclick = () => sendAction(offer.action, pay.textContent);
+                body.append(pay);
+            } else {
+                add('Для выплаты нужны принятая руда, свободная касса, отсутствие просрочки и 90 суток после выкупа или предыдущей выплаты. Оформление в порту.');
+            }
         } catch {
             body.textContent = 'Выписка сейчас недоступна. Сверни и открой снова.';
         } finally {

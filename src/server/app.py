@@ -825,7 +825,7 @@ def api_public_accounts():
 
 @app.get("/api/world/company-accounts")
 def api_company_accounts():
-    report = ceres_company_accounts.statement(engine.state)
+    report = ceres_company_accounts.view(engine)
     if report is None:
         return jsonify({"error": "Выписка здесь недоступна."}), 404
     return jsonify(report), 200, {"Cache-Control": "no-store"}
