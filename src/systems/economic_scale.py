@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna, earth_spares
+from . import agroluna, earth_spares, lunar_recovery
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -43,6 +43,8 @@ def install(s, spec):
             enabled.append(name)
     if environ.get("NEXUS_MARS_PREVENTIVE_SERVICE_PILOT") != "1":
         profile.get("solar", {}).pop("mars_preventive_service", None)
+    if environ.get(lunar_recovery.FLAG) != "1":
+        profile.get("solar", {}).pop(lunar_recovery.KEY, None)
     if integrated:
         # The engine loads saved rules, not a recomputation from current env.
         profile["preset"] = {"id": LIVING_PROFILE, "pilots": enabled, "blocked": blocked}
@@ -112,6 +114,10 @@ def shape(s, key, original):
             "pack_price":b["ration_pack_price"], "packs_per_lot":b["packs_per_food_lot"],
             **{n:values[n] for n in ("part_retail","ration_pressure_step","material_premium","part_pressure_step")},
         })
+        if values.get(lunar_recovery.KEY):
+            spec = deepcopy(values[lunar_recovery.KEY])
+            spec["cost"] = operating(spec.pop("bill"))
+            config[lunar_recovery.KEY] = spec
         if values.get("mars_ration_coop"):
             terms = deepcopy(values["mars_ration_coop"])
             terms["net_wages"] = values["plant_cycle"]["crew_shifts"] * b["technician_shift"]

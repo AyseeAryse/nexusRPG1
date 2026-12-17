@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply, lunar_service_review
+from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply, lunar_service_review, lunar_recovery
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -78,6 +78,9 @@ def settle(s, day, block, content=None, extra_shift=False):
     stock = old + delivered
     requested = min(max(0, w["reserve_target"] - stock),
                    hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
+    sorted_lot = lunar_recovery.fund(s, s.solar_exchange, day,
+                                   day * critical_shipment.MINUTES_PER_DAY + 480,
+                                   min(requested, max(0, len(w["users"]) - stock)))
     feasible = solar_exchange.repair_capacity(s, requested)
     repaired = polar_procurement.repair(s, feasible, day * critical_shipment.MINUTES_PER_DAY + 480, block)
     solar_exchange.repairs(s, repaired)
@@ -117,6 +120,8 @@ def settle(s, day, block, content=None, extra_shift=False):
     }
     if decision:
         row["civil_review"] = decision
+    if sorted_lot:
+        row["lunar_recovery"] = sorted_lot
     funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
     if funding.get("missed_assessments"):
         row["missed_assessments"] = funding["missed_assessments"]
@@ -166,6 +171,9 @@ def report(row):
         text.append("Срок базовых взносов закончился. Старые обязательства не отменены; остаток на обслуживание сохраняется.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
+    if salvage := row.get("lunar_recovery"):
+        text.append(f"Мастерская оплатила сертификацию: {salvage['paid']} ₡ за одну партию лома. "
+                    f"Сертифицировано ремонтных операций: {salvage['certified_operations']}; это не готовые модули.")
     if row.get("missing_repair_inputs"):
         text.append(f"Не хватило деталей для восстановления: {row['missing_repair_inputs']} мод.")
     if row.get("unfunded_repairs"):
