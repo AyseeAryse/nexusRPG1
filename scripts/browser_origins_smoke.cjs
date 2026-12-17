@@ -50,6 +50,12 @@ const load=async(slot)=>{
  let data=await r.json();assert.ok(data.success);assert.equal(r.request().postDataJSON().slot_name,slot);await game();return data.game_state;
 };
 await menu();
+await p.getByText('Проверочная сборка · модель отключена · сейвы изолированы').waitFor();
+const review = await api('/api/review');
+assert.equal(review.live_model, false);
+assert.equal(Object.keys(review.checkpoints).length, 6);
+assert.equal((await p.request.post(url+'/api/settings',{data:{backend:'cloud_api',cloud_url:'http://127.0.0.1:2'}})).status(),409);
+assert.equal((await api('/api/status')).ai.backend,'review-offline');
 await inMenu(button('Свободная игра с ведущим'));
 await click('#cstep-0 .mode-card:last-child');
 await p.locator('#inp-char-name').fill('QA Пилот');

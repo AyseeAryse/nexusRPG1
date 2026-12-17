@@ -1,18 +1,43 @@
-"""Local-only browser QA fixture; never points at the player's saves."""
+"""Isolated, local review server with six reproducible campaign checkpoints."""
 import argparse
 import importlib
 import os
 from pathlib import Path
+from tempfile import mkdtemp
 
-from src.core.engine import GameEngine
-from src.systems import economic_scale
-from tests.test_magnate_concession import prepare
-from tests.test_lunar_service_review import prepare as prepare_review
-from tests.test_lunar_recovery import scenario as prepare_recovery
-from tests.test_ceres_reserve_release import prepare as prepare_release
-from src.systems import lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
-from tests.test_economic_scale import standard
-from tests.test_solar_exchange import local, step
+ROOT = Path(__file__).resolve().parents[1]
+CHECKPOINTS = {
+    "qa-ceres-distress": "Магнат: выкуп действующего имущественного права",
+    "qa-lunar-civil-review": "Военный специалист: гражданская заявка на распределение",
+    "qa-lunar-recovery": "Луна: оплаченная переработка физического лома",
+    "qa-production-stoppage": "Марс: простой и его наблюдаемая причина",
+    "qa-mars-utility": "Марс: оплата воды, смен и энергии",
+    "qa-ceres-reserve": "Церера: выдача из реального пускового запаса",
+}
+
+
+class OfflineNarrator:
+    """No network methods, credentials, prompts to models or synthetic successes."""
+
+    backend = "review-offline"
+    base_url = ""
+    model = "off"
+    reason = "Проверочная сборка: ведущий отключён. Используйте игровые действия."
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def check_connection(self, *_args, **_kwargs):
+        return {"status": "disconnected", "backend": self.backend, "hint": self.reason, "models": []}
+
+    def list_models(self, *_args, **_kwargs):
+        return []
+
+    def generate(self, *_args, **_kwargs):
+        return "[ОШИБКА] " + self.reason
+
+    def generate_stream(self, *_args, **_kwargs):
+        yield self.generate()
 
 
 class Environment:
@@ -23,22 +48,51 @@ class Environment:
         os.environ.pop(key, None)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("scratch", type=Path, help="An unused directory dedicated to this test.")
-    parser.add_argument("--port", type=int, default=18745)
-    args = parser.parse_args()
-    args.scratch.mkdir(parents=True, exist_ok=True)
-    if any(args.scratch.iterdir()):
-        parser.error("Use an empty scratch directory; this fixture never mixes campaigns.")
+def build_review(scratch):
+    """Dedicated process setup: isolate saves, data, logging and LLM settings."""
+    os.chdir(scratch)
+    os.environ.update(PYTHON_DOTENV_DISABLED="1", AI_BACKEND="review-offline",
+                     OLLAMA_URL="", OLLAMA_MODEL="off", LMSTUDIO_URL="", LMSTUDIO_MODEL="off",
+                     CLOUD_API_URL="", CLOUD_API_MODEL="off", CLOUD_API_KEY="",
+                     AI_TEMPERATURE="0.0", AI_MAX_TOKENS="2048", AI_CONTEXT_WINDOW="8192",
+                     GAME_DATA_DIR=str(ROOT / "game_data" / "active"),
+                     SAVES_DIR=str(scratch / "saves"), DATABASE_DIR=str(scratch / "db"),
+                     HOST="127.0.0.1", PORT="18745", DEBUG="false")
+    # Imports after isolation so .env, launcher paths and relative logging cannot
+    # select the regular game's files. The connector is disabled in this process.
+    from src.core import engine as core
+    from src.ai import connector
+    from src.systems import economic_scale, lunar_recovery, mars_water_recovery, solar_exchange, solar_restart
+    from tests.test_magnate_concession import prepare
+    from tests.test_lunar_service_review import prepare as prepare_review
+    from tests.test_lunar_recovery import scenario as prepare_recovery
+    from tests.test_ceres_reserve_release import prepare as prepare_release
+    from tests.test_economic_scale import standard
+    from tests.test_solar_exchange import local, step
+    from flask import jsonify, request
+
+    core.AIConnector = connector.AIConnector = OfflineNarrator
     api = importlib.import_module("src.server.app")
     os.environ[economic_scale.PROFILE_ENV] = economic_scale.LIVING_PROFILE
-    # Model narration is deliberately outside this deterministic regression.
-    os.environ.update(AI_BACKEND="ollama", OLLAMA_URL="http://127.0.0.1:18746",
-                      LMSTUDIO_URL="http://127.0.0.1:18747")
-    paths = dict(saves_dir=str(args.scratch / "saves"), db_dir=str(args.scratch / "db"),
+    os.environ["NEXUS_MARS_PREVENTIVE_SERVICE_PILOT"] = "0"
+    os.environ[mars_water_recovery.SETTLEMENT_FLAG] = "0"
+    os.environ[lunar_recovery.FLAG] = "0"
+    os.environ[solar_restart.RELIEF_FLAG] = "0"
+    paths = dict(saves_dir=str(scratch / "saves"), db_dir=str(scratch / "db"),
                  economy_profile=True)
-    api.engine = GameEngine(**paths)
+    api.app.config["NEXUS_REVIEW_MODE"] = True
+
+    @api.app.get("/api/review")
+    def review_manifest():
+        return jsonify({"mode": "local-review", "live_model": False, "separate_saves": True,
+                        "profile": economic_scale.LIVING_PROFILE, "checkpoints": CHECKPOINTS})
+
+    @api.app.before_request
+    def keep_review_offline():
+        if request.path == "/api/settings" and request.method == "POST":
+            return jsonify({"error": OfflineNarrator.reason}), 409
+
+    api.engine = core.GameEngine(**paths)
     with api.app.test_client() as client:
         _, _, engine, *_ = prepare((api, client, None, paths), Environment(), "ORIGIN_EARTH_TECH_MOGUL")
         assert engine.save_game("qa-ceres-distress")["success"]
@@ -69,8 +123,36 @@ def main():
         step(engine, 239)
         assert engine.save_game("qa-ceres-reserve")["success"]
         os.environ.pop(solar_restart.RELIEF_FLAG, None)
-    api.engine = GameEngine(**paths)
-    api.app.run(host="127.0.0.1", port=args.port, use_reloader=False)
+    api.engine = core.GameEngine(**paths)
+    return api.app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scratch", type=Path, nargs="?", help="Optional empty folder, never the normal saves directory.")
+    parser.add_argument("--port", type=int, help="Loopback port; 0 chooses an available port.")
+    args = parser.parse_args()
+    if args.port is not None and not 0 <= args.port <= 65535:
+        parser.error("Port must be between 0 and 65535.")
+    if args.scratch is None:
+        scratch = Path(mkdtemp(prefix="nexus-2387-review-")).resolve()
+    else:
+        scratch = args.scratch.expanduser().resolve()
+        if scratch in {ROOT, ROOT / "saves", ROOT / "database", ROOT / "config_data"}:
+            parser.error("The sandbox is not a regular game directory.")
+        scratch.mkdir(parents=True, exist_ok=True)
+        if any(scratch.iterdir()):
+            parser.error("Use an empty scratch directory; this fixture never mixes campaigns.")
+    port = args.port if args.port is not None else (18745 if args.scratch else 0)
+    from werkzeug.serving import make_server
+    app = build_review(scratch)
+    with make_server("127.0.0.1", port, app, threaded=True) as server:
+        print(f"REVIEW_URL=http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"REVIEW_DATA={scratch}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":
