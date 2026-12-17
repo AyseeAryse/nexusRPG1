@@ -4,13 +4,15 @@ from . import economic_ledger as ledger
 
 KEY = "mars_preventive_service"
 SHOP = "Mars:white_garden_test_bench"
+PRESERVE_FLAG = "NEXUS_MARS_SPARE_PRESERVATION_PILOT"
 
 
 def install(s, m):
     cfg = m["cfg"].get(KEY)
     if not cfg:
         return
-    if type(cfg["cost"]) is not int or cfg["cost"] <= 0 or not cfg["basis"]:
+    if (type(cfg["cost"]) is not int or cfg["cost"] <= 0 or not cfg["basis"]
+            or type(cfg.get("hold_spares", 0)) is not int or cfg.get("hold_spares", 0) not in (0, 1)):
         raise ValueError("Invalid White Garden preventive service terms")
     ledger.open_account(ledger.book(s), SHOP, 0, cfg["basis"])
     m[KEY] = {"due": None, "paid": 0, "reused": 0, "expired": 0, "retired": 0}
@@ -21,14 +23,14 @@ def available(m, day):
 
 
 def book(s, m, day, minute):
-    """The previous harvest has already been paid and used the last loose part."""
+    """The previous harvest paid for one installation; at most one spare may be held."""
     if KEY not in m:
         return False
     book, cfg = m[KEY], m["cfg"]
     if book["due"] is not None or m["totals"].get("used_mars_parts", 0) != book["retired"] + 1:
         return False
     due = day + cfg["cycle_days"]
-    if m["stock"]["mars_parts"] or any(r["destination"] == "mars" and r["cargo"] == "parts"
+    if m["stock"]["mars_parts"] > cfg[KEY].get("hold_spares", 0) or any(r["destination"] == "mars" and r["cargo"] == "parts"
                                       and r["due"] <= due for r in m["orders"]):
         return False
     cost = cfg[KEY]["cost"]
@@ -59,6 +61,7 @@ def public(m):
     if (book := m.get(KEY)) is None:
         return None
     return {"cost": m["cfg"][KEY]["cost"], "reused": book["reused"], "expired": book["expired"],
+            "hold_spares": m["cfg"][KEY].get("hold_spares", 0),
             "next_cycle": None if book["due"] is None else book["due"] - m["epoch"]}
 
 

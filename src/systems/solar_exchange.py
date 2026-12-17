@@ -8,7 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
-from . import mars_material_recovery as materials, mars_preventive_service as preventive, supply_situation
+from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
 KEY = "solar_exchange"
@@ -259,7 +259,7 @@ def retire_mars_part(m):
         materials.scrap(m, amount)
 
 
-def production(s, m, day):
+def production(s, m, day, *, transitions=None):
     p, stock = m["cfg"]["production"], m["stock"]
     j = s.economic_ledger
     accounts = m["cfg"]["operating_accounts"]
@@ -268,10 +268,16 @@ def production(s, m, day):
     # Water and seed cycling belong to the aggregate managed hydroponic
     # capacity. Parts are real inputs; capacity doesn't spawn replacement parts.
     crop = min(p["mars_crop_lots"], max(0, p["mars_storage_limit"] + p["mars_local_food"] - stock["mars_food"]))
+    mars_silo_full = not crop
     reuse = preventive.available(m, day)
     if crop and not reuse:
         mars_reclaim.refurbish(s, m, day, moment(day), amount)
-    if (not stock["mars_parts"] and not reuse) or ledger.balance(j, accounts["mars"]) < p["mars_crop_operating_cost"]:
+    mars_causes = []
+    if not stock["mars_parts"] and not reuse:
+        mars_causes.append("no_fitted_part")
+    if ledger.balance(j, accounts["mars"]) < p["mars_crop_operating_cost"]:
+        mars_causes.append("cycle_unfunded")
+    if mars_causes:
         crop = 0
     if crop:
         ref = f"solar:harvest:{day}"
@@ -309,8 +315,14 @@ def production(s, m, day):
     # Enough actual meals for the booked shop crew. Workshop reclaims returned
     # tooling first, then uses its finite local mineral concession.
     parts = 0
-    if p["belt_local_food"] - m["belt_unfed"] >= p["belt_food_to_run"]:
-        market = m.get(minerals.KEY)
+    market = m.get(minerals.KEY)
+    belt_causes = []
+    materials_available = stock["belt_scrap"] + stock["belt_ore"] + (market["ore"] if market else 0)
+    if not materials_available:
+        belt_causes.append("no_feedstock")
+    if p["belt_local_food"] - m["belt_unfed"] < p["belt_food_to_run"]:
+        belt_causes.append("crew_unfed")
+    if "crew_unfed" not in belt_causes:
         parts = min(p["belt_batch_max"], stock["belt_scrap"] + stock["belt_ore"] + (market["ore"] if market else 0),
                     max(0, 12 - stock["belt_parts"]))
         budget = ledger.balance(j, accounts["belt"])
@@ -318,6 +330,8 @@ def production(s, m, day):
         raw_budget = (budget - recycled * p["belt_reclaim_work_cost"]) // p["belt_ore_work_cost"]
         new = min(parts - recycled, stock["belt_ore"], raw_budget)
         purchased = min(parts - recycled - new, market["ore"] if market else 0, raw_budget - new)
+        if parts and not (new + recycled + purchased):
+            belt_causes.append("cycle_unfunded")
         parts = new + recycled + purchased
         if parts:
             cost = recycled * p["belt_reclaim_work_cost"] + (new + purchased) * p["belt_ore_work_cost"]
@@ -333,6 +347,13 @@ def production(s, m, day):
         amount(m, "used_ore", new)
         stock["belt_parts"] += parts
         amount(m, "made_belt_parts", parts)
+    for node, causes, output, idle in (
+        ("mars", mars_causes, crop, mars_silo_full),
+        ("belt", belt_causes, parts, stock["belt_parts"] >= 12 and parts == 0),
+    ):
+        event = stoppage.observe(m, node, day, causes, output, idle=idle)
+        if event and transitions is not None:
+            transitions[node] = stoppage.relative(m, event)
     return crop, parts, ration_receipt
 
 
@@ -357,7 +378,8 @@ def open_day(s, day):
         prior_rebuilds = m["totals"].get("refurbished_mars_parts", 0)
         certified = materials.certify(m, day, amount)
         maintenance_before = (m[preventive.KEY].copy() if preventive.KEY in m else {})
-        crop, parts, ration_receipt = production(s, m, day)
+        transitions = {}
+        crop, parts, ration_receipt = production(s, m, day, transitions=transitions)
         remanufacture = m["totals"].get("refurbished_mars_parts", 0) - prior_rebuilds
         reserve_used = m.get(restart.KEY, {}).get("used", 0) - reserve_used
         treasury.cycle(s, m, day, moment(day))
@@ -434,6 +456,8 @@ def open_day(s, day):
                   "sent":[public_order(o) for o in sent], "arrived":[], "serviced":serviced,
                   "mars_unfed":m["mars_unfed"], "belt_unfed":m["belt_unfed"],
                   "crop":crop, "parts":parts}
+        if transitions:
+            report[stoppage.KEY] = transitions
         if maintenance_before:
             actions = [key for key in ("paid", "reused", "expired")
                        if maintenance_before[key] != m[preventive.KEY][key]]
@@ -623,6 +647,8 @@ def feed(s):
                             "declined":"Совет Белого Сада не повысил запас: комплектов на складе достаточно.",
                             "expired":"Срок рассмотрения петиции истёк до расчёта.",
                         }[result])
+        if transition := report.get(stoppage.KEY, {}).get(key):
+            lines.append(stoppage.line(key, transition))
         if key in ("mars","belt") and f"{key}_unfed" in report:
             missing = report[f"{key}_unfed"]
             if missing:
@@ -665,6 +691,9 @@ def view(s):
         data["food_stock"] = m["stock"][f"{key}_food"]
         data["shortage"] = m[f"{key}_unfed"]
         data["parts_stock"] = m["stock"][f"{key}_parts"]
+        if episode := stoppage.public(m, key):
+            data[stoppage.KEY] = episode
+            data["production_status_line"] = stoppage.line(key, episode)
         data["ration_price"] = price(m, key) if retail_food(m,key) else None
         if m["cfg"].get("retail"):
             data["retail_packs"] = retail_food(m,key)
@@ -722,6 +751,9 @@ def prompt(s):
         data.append(rows[-1]["text"])
     if "food_stock" in v:
         data.append(f"Запас партий пайков {v['food_stock']}; недостающие партии за период {v['shortage']}.")
+    if text := v.get("production_status_line"):
+        if not rows or text not in rows[-1]["text"]:
+            data.append(text)
     data.extend(line for line in v.get("food_window_lines", ()) if not rows or line not in rows[-1]["text"])
     if "retail_packs" in v:
         data.append(f"В рознице доступно индивидуальных трёхдневных пайков: {v['retail_packs']}; цена одного: {v['ration_price']}.")
@@ -747,6 +779,8 @@ def prompt(s):
     if (service := v.get(preventive.KEY)):
         data.append(f"Белый Сад: урожаи на повторно калиброванном узле — {service['reused']}. "
                     "Калибровка не создаёт оснастку и не обещает урожай.")
+        if service["hold_spares"]:
+            data.append("Совет разрешил оплачивать калибровку, чтобы не вскрывать единственный запасной узел.")
         if service["next_cycle"] is not None:
             data.append(f"Установленный узел допущен только к циклу дня {service['next_cycle']}.")
     if "minerals" in v:
