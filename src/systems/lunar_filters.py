@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply
+from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply, lunar_service_review
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -89,6 +89,7 @@ def settle(s, day, block, content=None, extra_shift=False):
     issued = min(stock, len(users))
     unserved = []
     queue = users[shift:] + users[:shift]
+    queue, decision = lunar_service_review.settle(w, queue, issued, block, day * critical_shipment.MINUTES_PER_DAY + 480)
     commerce = market_network.active(s, day)
     if commerce and s.citylife.get(polar_procurement.KEY):
         co_pay = commerce["policy"]["lunar"]["maintenance_co_pay_per_issued"]
@@ -114,6 +115,8 @@ def settle(s, day, block, content=None, extra_shift=False):
         "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
         "extra_shift": bool(extra_shift),
     }
+    if decision:
+        row["civil_review"] = decision
     funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
     if funding.get("missed_assessments"):
         row["missed_assessments"] = funding["missed_assessments"]
@@ -155,6 +158,8 @@ def report(row):
     if row.get("charter_arrears_paid"):
         text.append(f"Подписанты погасили просроченные целевые взносы: {row['charter_arrears_paid']} ₡. "
                     "Деньги зачислены на обслуживание, не на фрахт.")
+    if row.get("civil_review"):
+        text.append(lunar_service_review.statement(row["civil_review"]))
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
     if row.get("missing_repair_inputs"):
@@ -170,6 +175,18 @@ def feed(s):
     return [report(row) for row in s.citylife[KEY]["reports"]] if visible(s) else []
 
 
+def civil_review_notice(s):
+    if not visible(s):
+        return None
+    w = s.citylife[KEY]
+    request = w.get(lunar_service_review.KEY)
+    if not request:
+        return None
+    district = w["district_names"][request["zone"]]
+    return (f"Заявка района «{district}» принята к ближайшей гражданской сверке; "
+            "распределение ещё не изменилось.")
+
+
 def view(s):
     if not visible(s):
         return None
@@ -177,6 +194,8 @@ def view(s):
     text = f"Сменных модулей в резерве: {w['stock']}. Плановые замены сверяют каждые пять суток."
     if (s.critical_shipment or {}).get("stage") == "arrived" and not w["registered"]:
         text += " Земной рейс принят, но груз ещё не зачислен в резерв."
+    if notice := civil_review_notice(s):
+        text += " " + notice
     sponsors = charter_budget.public_sponsors(s)
     if sponsors:
         text += (f"Дополнительная программа подписантов: получено {sponsors['paid']} из "

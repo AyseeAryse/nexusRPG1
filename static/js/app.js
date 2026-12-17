@@ -1956,6 +1956,24 @@ async function renderWorldPanel(container, refresh = false) {
         if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
         if (data.public_accounts_available) addPublicAccounts(container, showAccounts);
+        if (data.lunar_service_reviews?.length || data.lunar_service_review_notice) {
+            const card = document.createElement('section');
+            card.className = 'world-market';
+            const title = document.createElement('strong');
+            title.textContent = 'Гражданская сверка плана замен';
+            const note = document.createElement('p');
+            note.textContent = data.lunar_service_review_notice || 'Можно подать одну заявку на расчёт. Подпись и фактическое распределение остаются за гражданской сменой.';
+            card.append(title, note);
+            for (const offer of data.lunar_service_reviews || []) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title + ' · циклов ожидания: ' + offer.waiting_cycles;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
+            }
+            container.prepend(card);
+        }
         if (data.market) {
             const market = data.market;
             const card = document.createElement('div');

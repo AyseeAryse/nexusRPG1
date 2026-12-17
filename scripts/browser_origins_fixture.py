@@ -7,6 +7,7 @@ from pathlib import Path
 from src.core.engine import GameEngine
 from src.systems import economic_scale
 from tests.test_magnate_concession import prepare
+from tests.test_lunar_service_review import prepare as prepare_review
 
 
 class Environment:
@@ -36,6 +37,8 @@ def main():
     with api.app.test_client() as client:
         _, _, engine, *_ = prepare((api, client, None, paths), Environment(), "ORIGIN_EARTH_TECH_MOGUL")
         assert engine.save_game("qa-ceres-distress")["success"]
+        engine, _ = prepare_review((api, client, None, paths), Environment())
+        assert engine.save_game("qa-lunar-civil-review")["success"]
     api.engine = GameEngine(**paths)
     api.app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 

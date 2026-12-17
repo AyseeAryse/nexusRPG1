@@ -122,6 +122,30 @@ await menu();await load(after);
 w=await world();assert.equal(w.ceres_investment.operating_cash,26000);
 assert.ok(!w.ceres_offers.some(o=>o.title.startsWith('Выкупить')));
 console.log('PASS magnate fixture: purchase, live panel, separate cash, reload, no repeated offer');
+await menu();
+await inMenu(button('Загрузить кампанию'));
+await button('Загрузить · qa-lunar-civil-review').click();
+await game();
+if (!await worldNav.isVisible()) await button('Разделы').click();
+await worldNav.click();
+const filing = p.locator('#side-panel-content').getByRole('button',{name:/Подать подтверждение задержки/});
+await filing.waitFor();
+const militaryWallet = (await state()).character.credits;
+await action(filing);
+await p.locator('#side-panel-content').getByText(/распределение ещё не изменилось/).waitFor();
+assert.equal(await filing.count(),0);
+await worldNav.click();
+let outcome;
+for (let day=0; day<6 && !outcome; day++) {
+ await waitDay();
+ const news = (await world()).filter_news.at(-1);
+ outcome = news?.civil_review;
+}
+assert.equal(outcome?.result,'changed');
+assert.equal((await state()).character.credits,militaryWallet);
+await worldNav.click();
+await p.locator('#side-panel-content').getByText(/общий объём выдачи не вырос/).waitFor();
+console.log('PASS soldier fixture: civilian decision, one real module reallocated, no payment');
 assert.deepEqual(errs,[]);console.log('PASS all; action requests:',turns.length);
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
