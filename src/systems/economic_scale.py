@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna, earth_spares, lunar_recovery
+from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -43,6 +43,9 @@ def install(s, spec):
             enabled.append(name)
     if environ.get("NEXUS_MARS_PREVENTIVE_SERVICE_PILOT") != "1":
         profile.get("solar", {}).pop("mars_preventive_service", None)
+    elif environ.get(mars_preventive_service.PRESERVE_FLAG) != "1":
+        if terms := profile.get("solar", {}).get(mars_preventive_service.KEY):
+            terms.pop("hold_spares", None)
     if environ.get(lunar_recovery.FLAG) != "1":
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
     if integrated:

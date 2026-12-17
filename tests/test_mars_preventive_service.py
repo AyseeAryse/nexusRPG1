@@ -120,3 +120,57 @@ def test_optional_matched_service_175_years(game, monkeypatch):
         assert new["made_mars_food"] >= old["made_mars_food"]
         assert new["unfed_mars"] <= old["unfed_mars"] and new["unfed_belt"] < old["unfed_belt"]
         assert new["tracked_repairs"] >= old["tracked_repairs"]
+
+
+def test_optional_preserves_one_real_spare_without_reinstalling_or_paying_twice(game, monkeypatch):
+    monkeypatch.setenv(service.PRESERVE_FLAG, "1")
+    e, _, s, m = scenario(game, monkeypatch)
+    assert m["cfg"][service.KEY]["hold_spares"] == 1
+    m["opening"]["mars_parts"] = m["stock"]["mars_parts"] = 2
+    step(e, 120)
+    assert m["stock"]["mars_parts"] == 1 and m[service.KEY]["paid"] == 1
+    assert m["totals"]["used_mars_parts"] == 1
+    assert ledger.balance(s.economic_ledger, service.SHOP) == 800
+    assert e.save_game("held-spare")["success"]
+    monkeypatch.delenv(service.PRESERVE_FLAG)
+    assert e.load_game("held-spare")["success"]
+    s, m = e.state, e.state.solar_exchange
+    step(e, 30)
+    assert m["stock"]["mars_parts"] == 1 and m[service.KEY]["reused"] == 1
+    assert m["totals"]["used_mars_parts"] == m[service.KEY]["retired"] == 1
+    assert ledger.balance(s.economic_ledger, service.SHOP) == 800
+
+
+def test_spare_preservation_will_not_pay_for_a_third_available_part_or_arrival(game, monkeypatch):
+    monkeypatch.setenv(service.PRESERVE_FLAG, "1")
+    e, _, s, m = scenario(game, monkeypatch)
+    day = m["epoch"] + 120
+    m["totals"]["used_mars_parts"] = 1
+    m["stock"]["mars_parts"] = 2
+    assert not service.book(s, m, day, e._campaign_minute())
+    m["stock"]["mars_parts"] = 1
+    m["orders"].append({"destination": "mars", "cargo": "parts", "due": day + m["cfg"]["cycle_days"]})
+    assert not service.book(s, m, day, e._campaign_minute())
+    assert ledger.balance(s.economic_ledger, service.SHOP) == 0
+
+
+def test_optional_225_year_compare_spare_preservation(game, monkeypatch):
+    import os
+    import pytest
+    if os.getenv("NEXUS_SPARE_SOAK") != "225":
+        pytest.skip("set NEXUS_SPARE_SOAK=225 for comparison including the Ceres trade-off")
+    monkeypatch.setenv(scale.PROFILE_ENV, scale.LIVING_PROFILE)
+    monkeypatch.setenv(FLAG, "1")
+    values = {}
+    for chosen in ("0", "1"):
+        monkeypatch.setenv(service.PRESERVE_FLAG, chosen)
+        api, _, s, _ = standard(game)
+        for prev, year in ((0,175),(175,200),(200,225)):
+            step(api.engine, 365 * (year-prev))
+            values[chosen, year] = {k:s.solar_exchange["totals"].get(k,0) for k in
+                                    ("made_mars_food", "unfed_mars", "unfed_belt", "tracked_repairs")}
+            print("SPARE", chosen, year, values[chosen, year], flush=True)
+    assert values["0",175]["unfed_belt"] < values["1",175]["unfed_belt"]
+    assert values["0",225]["unfed_mars"] > values["1",225]["unfed_mars"] > 0
+    assert values["0",225]["unfed_belt"] > values["1",225]["unfed_belt"] > 0
+    assert values["1",200]["made_mars_food"] == values["1",225]["made_mars_food"]

@@ -2019,6 +2019,7 @@ async function renderWorldPanel(container, refresh = false) {
                 line('Резерв водной службы · отправлено ' + aid.shipped + ' из ' + aid.limit
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
+            if (trade.production_status_line) line(trade.production_status_line);
             if (trade.material_recovery) {
                 const materials = trade.material_recovery;
                 line('Переплавка Белого Сада · списанных корпусов: ' + materials.discarded_cores
@@ -2030,6 +2031,7 @@ async function renderWorldPanel(container, refresh = false) {
             if (trade.mars_preventive_service) {
                 const service = trade.mars_preventive_service;
                 line('Белый Сад · урожаи на повторно калиброванном узле: ' + service.reused + '.');
+                if (service.hold_spares) line('Пилот: единственный запасной узел можно оставить на складе.');
                 if (Number.isInteger(service.next_cycle)) {
                     line('Установленный узел допущен к циклу дня ' + service.next_cycle + '; урожай ещё не подтверждён.');
                 }

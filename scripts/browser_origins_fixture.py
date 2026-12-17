@@ -10,6 +10,8 @@ from tests.test_magnate_concession import prepare
 from tests.test_lunar_service_review import prepare as prepare_review
 from tests.test_lunar_recovery import scenario as prepare_recovery
 from src.systems import lunar_recovery, solar_exchange
+from tests.test_economic_scale import standard
+from tests.test_solar_exchange import local, step
 
 
 class Environment:
@@ -45,6 +47,15 @@ def main():
         engine._advance_time(solar_exchange.moment(day)-engine._campaign_minute())
         assert engine.save_game("qa-lunar-recovery")["success"]
         os.environ.pop(lunar_recovery.FLAG, None)
+        _, _, s, _ = standard((api, client, None, paths))
+        engine = api.engine
+        market = s.solar_exchange
+        for item in ("mars_parts", "mars_food"):
+            market["stock"][item] = market["opening"][item] = 0
+        market["cfg"]["closures"] = [[route, 0, 900] for route in market["cfg"]["route_capacity"]]
+        step(engine, 120)
+        local(engine, "farm")
+        assert engine.save_game("qa-production-stoppage")["success"]
     api.engine = GameEngine(**paths)
     api.app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 
