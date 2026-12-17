@@ -151,6 +151,13 @@ def test_default_and_resale_cannot_reopen_the_private_title_for_a_second_purchas
     row = titles(client)[site["label"]]
     assert row["evidence"] == "recorded" and row["last_transfer"]["day"] > m["epoch"] + 155
     assert not client.get("/api/world").get_json()["ceres_investment"]["holding"]
+    sheet = company_sheet(client)
+    assert sheet["verified"] and not sheet["holding"]
+    payout = next(r for k,r in j["entries"].items()
+                  if k.endswith(":seller") and r["payee"] == budget.VENTURE)
+    assert sheet["received"]["disposal_cash"] == payout["amount"] < deal["price"]
+    assert sheet["remaining_lots"] is None and sheet["site_arrears"] is None
+    assert sheet["cash"] == ledger.balance(j, budget.VENTURE)
     # Another eligible distressed site cannot become the same hero's second title.
     other = v["cfg"]["sites"][1]
     displaced = v["sites"][other["id"]]
@@ -160,3 +167,62 @@ def test_default_and_resale_cannot_reopen_the_private_title_for_a_second_purchas
     assert sum(row["payer_external"] and row["payee"] == budget.VENTURE
                for row in j["entries"].values()) == 1
     assert economy_audit.inspect(s)["balanced"]
+
+
+def company_sheet(client):
+    reply = client.get("/api/world/company-accounts")
+    assert reply.status_code == 200
+    assert reply.headers["Cache-Control"] == "no-store"
+    return reply.get_json()
+
+
+def test_owner_statement_separates_paid_capital_trade_and_inventory(game, monkeypatch):
+    _, client, e, s, m, v, t, site, rec = prepare(game, monkeypatch)
+    url = "/api/world/company-accounts"
+    assert client.get(url).status_code == 404
+    assert "error" not in client.post("/api/action", json={"action": offers(client)[0]["action"]}).get_json()
+    start = company_sheet(client)
+    assert start["verified"] and start["cash"] == 26_000 and start["paid"]["acquisition"] == 45_000
+    assert start["received"]["capital"] == 71_000 and start["received"]["accepted_ore"] == 0
+    assert start["known_operating_cash_flow"] == start["reserved_at_buyer"] == 0
+    assert start["accepted_lots"] == 0 and start["holding"]
+    mark = deepcopy((s.economic_ledger,s.character,s.game_time))
+    for path in ("/api/action", "/api/action/stream"):
+        r = client.post(path, json={"action": "Выписка моей компании"}).get_json()
+        assert "В кассе компании 26000 ₡" in r["narrative"]
+    assert mark == (s.economic_ledger,s.character,s.game_time)
+    assert client.get(url + "?account=hero:wallet").get_json() == start
+    assert "Вклад владельца" not in repr(client.get("/api/world/public-accounts").get_json())
+    assert not any(x in repr(start) for x in (budget.VENTURE, budget.WALLET, budget.FUND))
+    origin = s.character["origin"]
+    s.character["origin"] = "ORIGIN_EARTH_CORP_HEIR"
+    assert client.get(url).status_code == 404
+    s.character["origin"] = origin
+    s.character["age"] = 17
+    assert client.get(url).status_code == 404
+    s.character["age"] = 30
+    for _ in range(60):
+        step(e,1)
+        pending = company_sheet(client)
+        assert pending["verified"], pending
+        if pending["reserved_at_buyer"]:
+            break
+    assert pending["reserved_at_buyer"] > 0 and pending["received"]["accepted_ore"] == 0
+    assert pending["paid"]["extraction"] > 0 and pending["cash"] < start["cash"]
+    step(e,180)
+    report = company_sheet(client)
+    assert report["verified"] and report["accepted_lots"] > 0
+    assert report["received"]["accepted_ore"] > 0 and report["paid"]["royalty"] > 0
+    assert report["cash"] == sum(report["received"].values()) - sum(report["paid"].values())
+    assert s.character["credits"] == mark[1]["credits"]
+    assert client.post("/api/save", json={"slot_name":"company-accounts"}).get_json()["success"]
+    assert client.post("/api/load", json={"slot_name":"company-accounts"}).get_json()["success"]
+    assert company_sheet(client) == report
+
+    j = e.state.economic_ledger
+    k = next(k for k, r in j["entries"].items() if k.endswith(":reserved")
+             and j["entries"].get(r["reference"] + ":accepted",{}).get("payee") == budget.VENTURE)
+    j["entries"][k] = dict(j["entries"][k], minute=j["entries"][k]["minute"] - 1)
+    assert company_sheet(client) == {"name": report["name"], "holding": True, "verified": False}
+    local(e, "farm")
+    assert client.get(url).status_code == 404

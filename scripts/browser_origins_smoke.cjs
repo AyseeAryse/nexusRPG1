@@ -134,6 +134,19 @@ let w=await world();
 assert.equal(w.ceres_investment.operating_cash,26000);
 assert.equal(funds-(await state()).character.credits,71000);
 assert.match(await p.locator('#side-panel-content').innerText(),/в кассе компании: 26000/);
+const statementPanel = p.locator('.company-accounts');
+await statementPanel.locator('summary').click();
+await statementPanel.getByText('Это движение денег, не оценка компании и не дивиденды.',{exact:true}).waitFor();
+const companySheet = await api('/api/world/company-accounts');
+assert.equal(companySheet.verified,true);
+assert.equal(companySheet.received.capital,71000);
+assert.equal(companySheet.paid.acquisition,45000);
+assert.equal(companySheet.received.accepted_ore,0);
+assert.equal(companySheet.cash,26000);
+const statementText=await statementPanel.innerText();
+for (const [label,value] of [['Вклад владельца',71000],['покупка прав',45000],['в кассе компании',26000]]) {
+    assert.ok(statementText.includes(label+': '+new Intl.NumberFormat('ru-RU').format(value)));
+}
 const fiscalPanel = p.locator('.public-accounts');
 await fiscalPanel.locator('summary').click();
 await fiscalPanel.getByText('Что фонд может потратить',{exact:true}).waitFor();
@@ -147,6 +160,7 @@ console.log('PASS treasury sheet: same verified cash limit as API, no company ac
 const after=await save();
 await menu();await load(after);
 w=await world();assert.equal(w.ceres_investment.operating_cash,26000);
+assert.deepEqual(await api('/api/world/company-accounts'),companySheet);
 assert.ok(!w.ceres_offers.some(o=>o.title.startsWith('Выкупить')));
 console.log('PASS magnate fixture: purchase, live panel, separate cash, reload, no repeated offer');
 await menu();

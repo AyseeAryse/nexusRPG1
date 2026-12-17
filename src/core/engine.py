@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import ceres_treasury, civic_shift, economic_ledger, economic_scale, mineral_market, public_accounts
+from src.systems import ceres_company_accounts, ceres_treasury, civic_shift, economic_ledger, economic_scale, mineral_market, public_accounts
 from src.systems import local_payroll, district_incidents, lunar_filters, lunar_service_review, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
@@ -598,6 +598,9 @@ class GameEngine:
         budget_read = public_accounts.route(self, action.strip())
         if budget_read is not None:
             return {"immediate": budget_read}
+        company_read = ceres_company_accounts.route(self, action.strip())
+        if company_read is not None:
+            return {"immediate": company_read}
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print

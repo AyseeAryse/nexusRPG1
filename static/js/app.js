@@ -2135,6 +2135,7 @@ async function renderWorldPanel(container, refresh = false) {
                 const company = data.ceres_investment;
                 line('Твоя проектная компания · «' + company.name + '» · ' + (company.holding ? 'концессия у компании' : 'права переданы'));
                 line('Личный вклад: ' + company.capital + ' ₡ · в кассе компании: ' + company.operating_cash + ' ₡. Это не личный кошелёк.');
+                addCompanyAccounts(card);
             }
             for (const offer of data.ceres_offers || []) {
                 const button = document.createElement('button');
@@ -2202,6 +2203,52 @@ async function renderWorldPanel(container, refresh = false) {
         if (revision !== worldPanelRevision) return;
         container.innerHTML = '<div class="empty-state">Сводка недоступна. Открой «Мир» заново.</div>';
     }
+}
+
+function addCompanyAccounts(parent) {
+    const box = document.createElement('details');
+    box.className = 'company-accounts';
+    const heading = document.createElement('summary');
+    heading.textContent = 'Выписка моей компании';
+    const body = document.createElement('div');
+    box.append(heading, body);
+    parent.append(box);
+    let loading = false;
+    box.addEventListener('toggle', async () => {
+        if (!box.open || loading) return;
+        loading = true;
+        body.textContent = 'Сверяю проводки…';
+        const add = text => {
+            const row = document.createElement('p');
+            row.textContent = text;
+            body.append(row);
+        };
+        const cash = n => new Intl.NumberFormat('ru-RU').format(n) + ' ₡';
+        try {
+            const response = await fetch('/api/world/company-accounts', {cache:'no-store'});
+            if (!response.ok) throw Error();
+            const r = await response.json();
+            body.textContent = '';
+            if (!r.verified) {
+                add('Касса компании не сверена с проводками. Итоги пока скрыты.');
+                return;
+            }
+            const a = r.received, p = r.paid;
+            add('Вклад владельца: ' + cash(a.capital) + ' · покупка прав: ' + cash(p.acquisition));
+            add('Принятая руда: ' + r.accepted_lots + ' партий · выручка: ' + cash(a.accepted_ore));
+            add('Добыча: ' + cash(p.extraction) + ' · роялти: ' + cash(p.royalty) + ' · сборы: ' + cash(p.site_fees));
+            add('Оборот от добычи после этих расходов: ' + cash(r.known_operating_cash_flow));
+            if (a.disposal_cash) add('При передаче прав перечислено компании: ' + cash(a.disposal_cash));
+            if (a.other || p.other) add('Прочие проводки: +' + cash(a.other) + ' / −' + cash(p.other));
+            add('У покупателя до приёмки: ' + cash(r.reserved_at_buyer) + ' · в кассе компании: ' + cash(r.cash));
+            if (r.holding) add('Руда на участке: ' + r.remaining_lots + ' партий · просрочено по сборам: ' + cash(r.site_arrears));
+            add('Это движение денег, не оценка компании и не дивиденды.');
+        } catch {
+            body.textContent = 'Выписка сейчас недоступна. Сверни и открой снова.';
+        } finally {
+            loading = false;
+        }
+    });
 }
 
 function addPublicAccounts(container, initiallyOpen = false) {
