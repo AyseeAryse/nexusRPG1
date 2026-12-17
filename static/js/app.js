@@ -2224,6 +2224,25 @@ function addPublicAccounts(container, initiallyOpen = false) {
                 }
                 body.append(card);
             }
+            if (report.national_appropriations?.length) {
+                const sheet = document.createElement('section');
+                sheet.className = 'world-market';
+                add(sheet, 'strong', 'Пять земных подписантов');
+                add(sheet, 'p', 'Только утверждённые сметы для L-01. Переводы не складываются с остатком колонии.');
+                for (const actor of report.national_appropriations) {
+                    add(sheet, 'strong', actor.actor);
+                    for (const row of actor.programmes) {
+                        add(sheet, 'p', row.verified
+                            ? row.label + ': перечислено ' + cash(row.paid) + ' · остаток ' + cash(row.remaining)
+                                + ' · просрочка ' + cash(row.overdue)
+                                + (row.last_assessment_day === null ? '.'
+                                    : ' · ещё не начислено ' + cash(row.unassessed)
+                                      + ' · последний взнос по графику: день ' + row.last_assessment_day + '.')
+                            : row.label + ': проводки не сверены, расходные суммы скрыты.');
+                    }
+                }
+                body.append(sheet);
+            }
             if (report.concessions?.length) {
                 const register = document.createElement('section');
                 register.className = 'world-market';

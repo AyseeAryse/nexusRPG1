@@ -38,6 +38,11 @@ def install(state, cfg, shipment, now):
             or min(allocations.values()) <= 0 or cfg["maintenance_per_module"] <= 0
             or any(r["delivered"] > route["capacity"] for r in shipment["routes"].values())):
         raise ValueError("Unfunded or overbooked initial polar procurement plan")
+    cycle = cfg.get("charter_cycle") or {}
+    if (term := cycle.get("base_term")) is not None and (
+            type(term) is not int or not 0 < term <= 120
+            or term * cycle["amount"] > cfg["treasury_opening"] - sum(allocations.values())):
+        raise ValueError("Base maintenance schedule exceeds its own appropriation")
     j = ledger.book(state)
     for name, opening, basis in (
         (TREASURY, cfg["treasury_opening"], cfg["signatory"] + ". Сумма для плейтеста, не вся казна."),
@@ -59,6 +64,7 @@ def install(state, cfg, shipment, now):
     state.citylife[KEY] = {
         "version": 1, "route": dict(route), "repair_unit_cost": cfg["maintenance_per_module"],
         "opened_minute": now, "repair_orders": {},
+        **({"opening_appropriation": dict(allocations)} if cycle.get("base_term") else {}),
         "contract": {"id": CONTRACT, "authorised_minute": now, "ceiling": ceiling["price"],
                      "state": "authorised", "invoice": None},
     }
@@ -126,11 +132,12 @@ def repair(state, requested, minute, block):
         return p["repair_orders"][event]["funded"]
     j = state.economic_ledger
     unit = p["repair_unit_cost"]
+    c = state.citylife.get(charter_budget.KEY)
+    already_closed = bool(c and "base_closed_on" in c)
     assessments, cured = charter_budget.contributions(
         state, day, TREASURY, MAINTENANCE, track_cures=True)
     needed = max(0, requested * unit - ledger.balance(j, MAINTENANCE))
     free = ledger.balance(j, FREIGHT) if p["contract"]["state"] == "paid" else 0
-    c = state.citylife.get(charter_budget.KEY)
     cap = c["policy"]["emergency"]["cap"] if c else 0
     if needed and min(free, cap) >= max(1, unit - ledger.balance(j, MAINTENANCE)):
         charter_budget.issue(state, day=day, contract_paid=p["contract"]["state"] == "paid",
@@ -148,4 +155,6 @@ def repair(state, requested, minute, block):
                                  "missed_assessments": assessments.count(False), "reallocated": moved}
     if cured:
         p["repair_orders"][event]["charter_arrears_paid"] = cured
+    if c and not already_closed and "base_closed_on" in c:
+        p["repair_orders"][event]["base_appropriation_closed"] = True
     return funded

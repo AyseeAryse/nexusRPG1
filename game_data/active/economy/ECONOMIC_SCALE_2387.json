@@ -46,6 +46,7 @@
     "freight_appropriation": 14800,
     "maintenance_appropriation": 25000,
     "charter_assessment": 4200,
+    "charter_base_term": 9,
     "sponsor_review": {"days": 65, "chance_bp": 1500},
     "maintenance_sponsors": {
       "US": {"opening": 25344, "installment": 2112, "term": 12, "basis": "Плейтест: отдельная годовая строка на 48 восстановлений L-01 по 528 ₡; не капитал государства."},

@@ -122,6 +122,8 @@ def settle(s, day, block, content=None, extra_shift=False):
         row["missed_assessments"] = funding["missed_assessments"]
     if funding.get("charter_arrears_paid"):
         row["charter_arrears_paid"] = funding["charter_arrears_paid"]
+    if funding.get("base_appropriation_closed"):
+        row["base_appropriation_closed"] = True
     if funding.get("reallocated"):
         row["charter_reallocation"] = True
     if requested > feasible:
@@ -160,6 +162,8 @@ def report(row):
                     "Деньги зачислены на обслуживание, не на фрахт.")
     if row.get("civil_review"):
         text.append(lunar_service_review.statement(row["civil_review"]))
+    if row.get("base_appropriation_closed"):
+        text.append("Срок базовых взносов закончился. Старые обязательства не отменены; остаток на обслуживание сохраняется.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
     if row.get("missing_repair_inputs"):
@@ -200,6 +204,9 @@ def view(s):
     if sponsors:
         text += (f"Дополнительная программа подписантов: получено {sponsors['paid']} из "
                  f"{sponsors['assessed']} ₡, просрочка {sponsors['arrears']} ₡.")
+    base_close = s.citylife.get(charter_budget.KEY, {}).get("base_closed_on")
+    if base_close is not None:
+        text += f" Срок базовых взносов окончен (день {base_close}); новый взнос не начисляется."
     return {"stock": w["stock"], "reports": feed(s), "text": text,
             **({"additional_charter_funding": sponsors} if sponsors else {})}
 
