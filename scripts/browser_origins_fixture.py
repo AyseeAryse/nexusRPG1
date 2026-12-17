@@ -15,6 +15,7 @@ CHECKPOINTS = {
     "qa-ceres-reserve": "Церера: выдача из реального пускового запаса",
     "qa-luna-nf31-refit": "NF31: местная оснастка без новой детали Цереры",
     "qa-ceres-water-loop": "Церера: приёмка проверенной оборотной воды",
+    "qa-ceres-workshop-water": "Церера: вода из накопителя очищается на деньги мастерских",
     "qa-ceres-workshop-freight": "Церера: оплаченное мастерскими сухое сырьё",
     "qa-ceres-ration-cofinance": "Церера: мастерские и оператор вместе оплачивают готовые пайки",
     "qa-ceres-nutrient-route": "Церера: оплаченная доставка смеси из Нью-Токио через Луну",
@@ -81,6 +82,7 @@ def build_review(scratch):
     from tests.test_ceres_water_loop import review_water
     from tests.test_ceres_ration_cofinance import review_cofinance
     from tests.test_ceres_workshop_freight import review_freight
+    from tests.test_ceres_workshop_water import review_workshop_water
     from src.systems import ceres_nutrients
     from tests.test_ceres_reserve_release import prepare as prepare_release
     from tests.test_economic_scale import standard
@@ -101,6 +103,7 @@ def build_review(scratch):
     os.environ["NEXUS_CERES_WATER_LOOP_PILOT"] = "0"
     os.environ["NEXUS_CERES_RATION_COFINANCE_PILOT"] = "0"
     os.environ["NEXUS_CERES_WORKSHOP_FREIGHT_PILOT"] = "0"
+    os.environ["NEXUS_CERES_WORKSHOP_WATER_PILOT"] = "0"
     paths = dict(saves_dir=str(scratch / "saves"), db_dir=str(scratch / "db"),
                  economy_profile=True)
     api.app.config["NEXUS_REVIEW_MODE"] = True
@@ -225,6 +228,16 @@ def build_review(scratch):
         assert engine.save_game("qa-ceres-workshop-freight")["success"]
         os.environ[economic_scale.PROFILE_ENV] = economic_scale.LIVING_PROFILE
         for flag in ("WATER_LOOP","RETURN_LINERS","LOCAL_FOOD","RATION_COFINANCE","WORKSHOP_FREIGHT","NUTRIENT_CORRIDOR"):
+            os.environ[f"NEXUS_CERES_{flag}_PILOT"]="0"
+        os.environ.pop(economic_scale.PROFILE_ENV,None)
+        _, _, s = review_workshop_water(ctx, Environment())
+        engine = api.engine
+        state = s.solar_exchange["ceres_water_loop"]
+        turn = state["pending"]["due"]*1440+480
+        engine._advance_time(turn-engine._campaign_minute()-1440)
+        assert engine.save_game("qa-ceres-workshop-water")["success"]
+        os.environ[economic_scale.PROFILE_ENV] = economic_scale.LIVING_PROFILE
+        for flag in ("WATER_LOOP","RETURN_LINERS","LOCAL_FOOD","RATION_COFINANCE","WORKSHOP_FREIGHT","WORKSHOP_WATER","NUTRIENT_CORRIDOR"):
             os.environ[f"NEXUS_CERES_{flag}_PILOT"]="0"
     api.engine = core.GameEngine(**paths)
     return api.app
