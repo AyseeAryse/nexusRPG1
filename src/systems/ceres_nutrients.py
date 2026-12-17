@@ -1,12 +1,12 @@
 """Dry, certified Tokyo residue via actual spare capacity, never from unissued food."""
-from . import ceres_food as food, economic_ledger as ledger, market_network
+from . import ceres_food as food, ceres_ration_cofinance as cofinance, economic_ledger as ledger, market_network
 
 KEY = "ceres_nutrient_corridor"
 FLAG = "NEXUS_CERES_NUTRIENT_CORRIDOR_PILOT"
-ESCROW = "ST07:nutrient_transit_escrow"
+ESCROW = cofinance.TRANSIT
 TOKYO = "Tokyo:certified_residue_receipts"
 LUNA = "Luna:nutrient_forwarding_receipts"
-PREFIX = "st07:inputs:"
+PREFIX = cofinance.FREIGHT
 ROUTE = "ROUTE-LB"
 TEXT = {
     "earth": "Запас сырья из фактически выданных местных рационов отправлен из Нью-Токио через свободное окно.",
@@ -45,8 +45,14 @@ def available(s,m):
     return max(0,(o["used"]-o["imports"]-12)//p["ratio"]-m[KEY]["shipped"])
 
 
-def _event(x,m,stage,day):
+def _event(x,m,stage,day,order):
     x["last"] = {"stage":stage,"day":day-m["epoch"]}
+    if order.get("workshop"):
+        x["last"]["payer"] = "workshop"
+
+
+def _payer(m,order):
+    return cofinance.SPONSOR if order.get("workshop") else food.payer(m)
 
 
 def _pay(s,o,tag,payer,payee,total,minute,note):
@@ -67,16 +73,21 @@ def after_terminal(s,day,row):
             or row["filter_points"]+row["food_points"] >= row["capacity"]):
         return
     cost = p["value"]+p["earth_freight"]+p["luna_freight"]
-    if not food.can_pay(s,m,cost):
+    use_workshop = not food.can_pay(s,m,cost)
+    if use_workshop and not cofinance.may_buy_inputs(s,m,cost):
         return
     order = {"id":PREFIX+str(day),"qty":p["lot"],"sent":day,"due":day+p["earth_days"],
              "phase":"earth"}
-    _pay(s,order,"hold",food.payer(m),ESCROW,cost,day*1440+480,TEXT["earth"])
+    if use_workshop:
+        order["workshop"] = True
+    _pay(s,order,"hold",_payer(m,order),ESCROW,cost,day*1440+480,TEXT["earth"])
+    if use_workshop:
+        cofinance.count_freight(m,"held",cost)
     x["order"] = order
     x["source_at_dispatch"] = max(x.get("source_at_dispatch",0),x["shipped"] + available(s,m))
     x["shipped"] += p["lot"]
     row["nutrient_points"] = 1
-    _event(x,m,"earth",day)
+    _event(x,m,"earth",day,order)
 
 
 def receive(s,m,day,minute):
@@ -89,12 +100,14 @@ def receive(s,m,day,minute):
         _pay(s,o,"origin",ESCROW,TOKYO,p["value"],minute,TEXT["moon"])
         _pay(s,o,"first",ESCROW,market_network.CARRIER,p["earth_freight"],minute,TEXT["moon"])
         o.update(phase="moon",due=day+p["max_wait"])
-        _event(x,m,"moon",day)
+        _event(x,m,"moon",day,o)
     elif o["phase"] == "moon":
-        _pay(s,o,"refund",ESCROW,food.payer(m),p["luna_freight"],minute,TEXT["expired"])
+        _pay(s,o,"refund",ESCROW,_payer(m,o),p["luna_freight"],minute,TEXT["expired"])
+        if o.get("workshop"):
+            cofinance.count_freight(m,"returned",p["luna_freight"])
         x["expired"] += o["qty"]
         x["order"] = None
-        _event(x,m,"expired",day)
+        _event(x,m,"expired",day,o)
     elif o["phase"] == "belt":
         f = m[food.KEY]
         # Transit may outlast the site, so receiving custody is not a harvest.
@@ -103,7 +116,7 @@ def receive(s,m,day,minute):
         f["imported"] = f.get("imported",0)+o["qty"]
         f["nutrients"] += o["qty"]
         x["order"] = None
-        _event(x,m,"accepted",day)
+        _event(x,m,"accepted",day,o)
 
 
 def dispatch(s,m,day,capacity):
@@ -113,7 +126,7 @@ def dispatch(s,m,day,capacity):
         return None
     p = m["cfg"][KEY]
     o.update(phase="belt",due=day+p["belt_days"])
-    _event(x,m,"belt",day)
+    _event(x,m,"belt",day,o)
     return {"route":ROUTE,"origin":"moon","destination":"belt","cargo":"nutrients",
             "qty":o["qty"],"slots":1,"due":o["due"]}
 
@@ -127,16 +140,24 @@ def check(s,m):
     # Import purchases cannot retroactively disqualify previously shipped
     # verified domestic material; provenance high-water is stored on booking.
     source = max(source,x.get("source_at_dispatch",0))
-    expected = {"hold":(food.payer(m),ESCROW,p["value"]+p["earth_freight"]+p["luna_freight"]),
+    total = p["value"]+p["earth_freight"]+p["luna_freight"]
+    expected = {
                 "origin":(ESCROW,TOKYO,p["value"]),"first":(ESCROW,market_network.CARRIER,p["earth_freight"]),
-                "last":(ESCROW,LUNA,p["luna_freight"]),"refund":(ESCROW,food.payer(m),p["luna_freight"])}
+                "last":(ESCROW,LUNA,p["luna_freight"])}
     counts = {}
     j = s.economic_ledger
     for key,row in j["entries"].items():
         if not key.startswith(PREFIX):
             continue
         ref, tag = key.rsplit(":",1)
-        if (row["reference"] != ref or (row["payer"],row["payee"],row["amount"]) != expected.get(tag)
+        held_row = j["entries"].get(ref+":hold",{})
+        payer = held_row.get("payer")
+        if payer != food.payer(m) and not (payer == cofinance.SPONSOR and
+                                          "freight" in m.get(cofinance.KEY,{})):
+            return {KEY:False}
+        expected_legs = {"hold": (payer,ESCROW,total), "refund": (ESCROW,payer,p["luna_freight"])}
+        if (row["reference"] != ref or (row["payer"],row["payee"],row["amount"])
+                != expected_legs.get(tag, expected.get(tag))
                 or any(row.get(k) for k in ("imported","payer_external","payee_external"))):
             return {KEY:False}
         counts.setdefault(ref,set()).add(tag)
@@ -146,7 +167,8 @@ def check(s,m):
     closed = [tags for ref,tags in counts.items() if ref != pending]
     valid = all(tags in ({"hold","origin","first","last"},{"hold","origin","first","refund"}) for tags in closed)
     held = (p["value"]+p["earth_freight"] if o and o["phase"] == "earth" else 0)+(p["luna_freight"] if o else 0)
-    return {KEY: valid and (not o or (o["qty"] == p["lot"] and counts.get(pending) == needed))
+    return {KEY: valid and (not o or (o["qty"] == p["lot"] and counts.get(pending) == needed
+            and j["entries"][o["id"]+":hold"]["payer"] == _payer(m,o)))
             and sum("last" in t for t in closed)*p["lot"] == x["accepted"]
             and sum("refund" in t for t in closed)*p["lot"] == x["expired"]
             and x["shipped"] == x["accepted"]+x["expired"]+(p["lot"] if o else 0)

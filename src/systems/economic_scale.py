@@ -62,6 +62,9 @@ def install(s, spec):
         solar.pop(ceres_water_loop.KEY,None)
     if environ.get(ceres_ration_cofinance.FLAG) != "1" or ceres_water_loop.KEY not in solar:
         solar.pop(ceres_ration_cofinance.KEY,None)
+    elif (environ.get(ceres_ration_cofinance.FREIGHT_FLAG) == "1"
+          and ceres_ration_cofinance.KEY in solar and ceres_nutrients.KEY in solar):
+        solar[ceres_ration_cofinance.KEY]["nutrient_freight"] = True
     if agroluna.KEY in solar and environ.get(agroluna.CADENCE_FLAG) == "1":
         solar[agroluna.KEY]["stock_cadence"] = True
     if environ.get(agroluna_local.FLAG) != "1" or not solar.get(agroluna.KEY):
