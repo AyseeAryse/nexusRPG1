@@ -82,7 +82,8 @@ def test_five_signatories_and_independent_reconciliation(game):
     assert "не общий капитал государств" in response["narrative"]
     assert (s.economic_ledger,s.game_time) == before
     j = s.economic_ledger
-    j["entries"]["corridor:grant:US"]["reference"] = "misfiled"
+    key = "corridor:grant:US"
+    j["entries"][key] = {**j["entries"][key], "reference": "misfiled"}
     wrong = read(client)
     assert wrong[1]["programmes"][0]["paid"] is None
     assert wrong[1]["programmes"][0]["remaining"] is None

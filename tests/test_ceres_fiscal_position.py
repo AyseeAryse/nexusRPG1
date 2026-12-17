@@ -72,11 +72,10 @@ def test_actual_mineral_royalty_budget_close_and_reload(game, monkeypatch):
     received_id = next(k for k,r in j["entries"].items() if k.endswith(":royalty") and r["payee"] == ceres.FUND)
     received = j["entries"][received_id]["reference"] + ":accepted"
     row = j["entries"][received]
-    timestamp = row["minute"]
-    row["minute"] += 1
+    j["entries"][received] = {**row, "minute": row["minute"] + 1}
     broken = position(client)
     assert broken["cash_reconciled"] and not broken["royalty_reconciled"] and broken["civic"] is None
-    row["minute"] = timestamp
+    j["entries"][received] = row
     assert position(client) == p
     # A close computes from the same rules, without reserving the preview.
     close = t["next_dues"]

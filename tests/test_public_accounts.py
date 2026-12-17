@@ -101,9 +101,8 @@ def test_reservation_release_spending_cutoff_and_counterparty_redaction(game):
     # The same outlays paid to another private resident give identical public
     # figures, even if that resident's starting cash and transfer note differ.
     key = next(k for k in j["entries"] if k.endswith("test:site:0"))
-    entry = j["entries"][key]
-    entry.update(payee="another-resident", payee_before=900, payee_after=972,
-                 purpose="another-receipt-label")
+    j["entries"][key] = dict(j["entries"][key], payee="another-resident", payee_before=900,
+                             payee_after=972, purpose="another-receipt-label")
     assert bookmap(client)["regional_work"] == report
 
     j["accounts"][fund]["balance"] -= 1

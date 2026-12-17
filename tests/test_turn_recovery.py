@@ -65,3 +65,64 @@ def test_cancelled_stream_rolls_back_and_releases_the_game(game):
     stream.close()
     assert campaign_snapshot(server.engine) == before
     assert client.get("/api/state").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/action", "/api/action/stream"])
+def test_paid_postings_survive_cancel_retry_and_reload_without_copying_history(game, path, monkeypatch):
+    from src.systems import economic_ledger as ledger, ledger_storage as storage
+
+    server, ai = game
+    engine = server.engine
+    journal = ledger.book(engine.state)
+    ledger.open_account(journal, "payer", 1000, "test opening")
+    ledger.open_account(journal, "payee", 0, "test opening")
+    for i in range(530):
+        ledger.transfer(journal, f"historical:{i}", "payer", "payee", 1, i, "invoice", "contract")
+    archived_order = list(journal["entries"])
+    # Cross the packed-page boundary and make both recent and archived rows read-only.
+    assert engine.save_game("journal-before")["success"]
+    assert engine.load_game("journal-before")["success"]
+    journal = ledger.book(engine.state)
+    checkpoint = engine.capture_turn()["state"].economic_ledger
+    assert checkpoint["entries"] is not journal["entries"]
+    assert checkpoint["accounts"] is not journal["accounts"]
+    for i in (0, 529):
+        row = journal["entries"][f"historical:{i}"]
+        assert checkpoint["entries"][row["id"]] is row
+        with pytest.raises(TypeError):
+            row.update(amount=2)
+
+    prepare = engine._prepare_player_action
+
+    def stage_payment(action):
+        result = prepare(action)
+        ledger.transfer(ledger.book(engine.state), "new", "payer", "wallet:hero",
+                        3, 531, "paid delivery", "receipt", recipient_wallet=engine.state.character)
+        return result
+
+    monkeypatch.setattr(engine, "_prepare_player_action", stage_payment)
+    cash = engine.state.character["credits"]
+    ai.generate.return_value = "[ОШИБКА] Retry"
+    ai.generate_stream.return_value = iter(["Beginning.", "[ОШИБКА] Retry"])
+    with server.app.test_client() as client:
+        failed = client.post(path, json={"action": "Осматриваю рабочее место."}, buffered=True)
+        assert (failed.get_json()["error"] if failed.is_json else '"type": "error"' in failed.get_data(as_text=True))
+        hist = ledger.book(engine.state)
+        assert list(hist["entries"]) == archived_order
+        assert ledger.balance(hist, "payer") == 470 and ledger.reconcile(hist)
+        assert engine.state.character["credits"] == cash
+        ai.generate.return_value = "На столе лежит наряд."
+        ai.generate_stream.return_value = iter(["На столе лежит наряд."])
+        assert client.post(path, json={"action": "Осматриваю рабочее место."}, buffered=True).status_code == 200
+
+    assert engine.save_game("journal-after")["success"]
+    assert engine.load_game("journal-after")["success"]
+    final = ledger.book(engine.state)
+    assert list(final["entries"]) == [*archived_order, "new"]
+    assert storage.KEY in storage.pack(final)
+    assert ledger.balance(final, "payer") == 467 and ledger.reconcile(final)
+    assert engine.state.character["credits"] == cash + 3
+    duplicate = ledger.transfer(final, "new", "payer", "wallet:hero", 3, 531, "paid delivery", "receipt",
+                                recipient_wallet=engine.state.character)
+    assert duplicate == final["entries"]["new"]
+    assert ledger.balance(final, "payer") == 467 and engine.state.character["credits"] == cash + 3

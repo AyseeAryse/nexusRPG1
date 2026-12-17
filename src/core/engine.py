@@ -26,7 +26,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import ceres_treasury, civic_shift, economic_scale, mineral_market, public_accounts
+from src.systems import ceres_treasury, civic_shift, economic_ledger, economic_scale, mineral_market, public_accounts
 from src.systems import local_payroll, district_incidents, lunar_filters, lunar_service_review, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
@@ -489,7 +489,9 @@ class GameEngine:
     # ========== GAME ACTIONS ==========
 
     def capture_turn(self):
-        return deepcopy({key: value for key, value in vars(self).items() if key not in self._TURN_READ_ONLY_FIELDS})
+        fields = {key: value for key, value in vars(self).items() if key not in self._TURN_READ_ONLY_FIELDS}
+        journal = getattr(fields.get("state"), "economic_ledger", {})
+        return deepcopy(fields, economic_ledger.checkpoint_memo(journal))
 
     def restore_turn(self, checkpoint):
         for key in vars(self).keys() - self._TURN_READ_ONLY_FIELDS:
