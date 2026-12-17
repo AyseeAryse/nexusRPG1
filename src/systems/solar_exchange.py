@@ -9,7 +9,7 @@ from copy import deepcopy
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, mars_reclaim, earth_spares, garden_docket
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, supply_situation
-from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water
+from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
 KEY = "solar_exchange"
 FILE = "SOLAR_EXCHANGE_2387.json"
@@ -100,6 +100,7 @@ def install(state, spec, routes, zones, day):
     water.install(m)
     materials.install(state, m)
     preventive.install(state, m)
+    lunar_recovery.install(state, m)
     m["opening"] = {k.removesuffix("_opening"): v for k, v in prod.items() if k.endswith("_opening")}
     m["stock"] = dict(m["opening"])
     m.update(mars_unfed=0, belt_unfed=0, lunar_service_slots=0,
@@ -785,7 +786,7 @@ def check(s):
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
         "belt_scrap": opening["belt_scrap"] + g("received_belt_scrap",0) - g("used_scrap",0),
         "mars_scrap": opening["mars_scrap"] + g("recovered_mars_scrap",0) - g("refurbished_mars_parts",0) - g("sent_mars_scrap",0),
-        "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0),
+        "moon_scrap": opening["moon_scrap"] + g("recovered_moon_scrap",0) - g("sent_moon_scrap",0) - lunar_recovery.lots(m),
     }
     for cargo, origins, destinations in (
         ("food", ("mars", "moon"), ("belt", "earth")),
@@ -830,8 +831,11 @@ def check(s):
         **earth_spares.check(s, m),
         **water.check(s, m, ESCROW),
         **materials.check(s, m),
+        **lunar_recovery.check(s, m),
         "solar_service_slots": m["lunar_service_slots"] == (
-            g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"] - g("tracked_repairs",0)),
+            g("used_moon_parts",0) * m["cfg"]["production"]["lunar_repairs_per_part"]
+            + lunar_recovery.lots(m) * m["cfg"].get(lunar_recovery.KEY, {}).get("slots", 0)
+            - g("tracked_repairs",0)),
     }
 
 

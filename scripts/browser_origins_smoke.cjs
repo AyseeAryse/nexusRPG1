@@ -165,6 +165,17 @@ assert.equal(terms[0].programmes[1].unassessed,37800);
 assert.ok(await lunarBook.getByText(/не начислено 37.800/).count());
 assert.doesNotMatch(await lunarBook.innerText(),/appropriated_polar_program/);
 console.log('PASS five appropriations: published mandate remaining; no internal account ids');
+await menu();
+await inMenu(button('Загрузить кампанию'));
+await button('Загрузить · qa-lunar-recovery').click();
+await game();
+if (!await worldNav.isVisible()) await button('Разделы').click();
+await worldNav.click();
+await p.locator('#side-panel-content').getByText(/Мастерская оплатила сертификацию: 360/).first().waitFor();
+const recovery=(await world()).filter_news.at(-1).lunar_recovery;
+assert.equal(recovery.scrap_lots,1);
+assert.equal(recovery.certified_operations,4);
+console.log('PASS lunar recovery fixture: spent one physical batch; certified operations, not finished stock');
 assert.deepEqual(errs,[]);console.log('PASS all; action requests:',turns.length);
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

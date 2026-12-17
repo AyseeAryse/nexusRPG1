@@ -8,6 +8,8 @@ from src.core.engine import GameEngine
 from src.systems import economic_scale
 from tests.test_magnate_concession import prepare
 from tests.test_lunar_service_review import prepare as prepare_review
+from tests.test_lunar_recovery import scenario as prepare_recovery
+from src.systems import lunar_recovery, solar_exchange
 
 
 class Environment:
@@ -39,6 +41,10 @@ def main():
         assert engine.save_game("qa-ceres-distress")["success"]
         engine, _ = prepare_review((api, client, None, paths), Environment())
         assert engine.save_game("qa-lunar-civil-review")["success"]
+        engine, _, day = prepare_recovery((api, client, None, paths), Environment())
+        engine._advance_time(solar_exchange.moment(day)-engine._campaign_minute())
+        assert engine.save_game("qa-lunar-recovery")["success"]
+        os.environ.pop(lunar_recovery.FLAG, None)
     api.engine = GameEngine(**paths)
     api.app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 

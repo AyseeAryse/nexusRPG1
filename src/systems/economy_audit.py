@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, local_payroll, lunar_filters, market_network, opening_flight, polar_procurement, ration_finance, regional_work, solar_exchange
+from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, local_payroll, lunar_filters, lunar_recovery, market_network, opening_flight, polar_procurement, ration_finance, regional_work, solar_exchange
 
 
 def inspect(state):
@@ -30,7 +30,7 @@ def inspect(state):
     p = state.citylife.get(polar_procurement.KEY)
     if p:
         accuracy["workshop_cash"] = ledger.balance(j, polar_procurement.WORKSHOP) == sum(
-            r["cost"] for r in p["repair_orders"].values())
+            r["cost"] for r in p["repair_orders"].values()) - lunar_recovery.paid(state.solar_exchange or {})
     sponsor_totals = charter.public_sponsors(state)
     if sponsor_totals is not None:
         prefix = f"{charter.KEY}:sponsor:"
