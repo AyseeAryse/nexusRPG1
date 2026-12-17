@@ -6,7 +6,7 @@ not retroactively converted. Physical capacities are independent of prices.
 from copy import deepcopy
 from os import environ
 
-from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service
+from . import agroluna, earth_spares, lunar_recovery, mars_preventive_service, mars_water_recovery
 
 FILE = "ECONOMIC_SCALE_2387.json"
 
@@ -46,6 +46,9 @@ def install(s, spec):
     elif environ.get(mars_preventive_service.PRESERVE_FLAG) != "1":
         if terms := profile.get("solar", {}).get(mars_preventive_service.KEY):
             terms.pop("hold_spares", None)
+    solar = profile.get("solar", {})
+    if environ.get(mars_water_recovery.SETTLEMENT_FLAG) != "1" or not solar.get(mars_water_recovery.KEY):
+        solar.pop(mars_water_recovery.SETTLEMENT, None)
     if environ.get(lunar_recovery.FLAG) != "1":
         profile.get("solar", {}).pop(lunar_recovery.KEY, None)
     if integrated:
@@ -142,6 +145,10 @@ def shape(s, key, original):
         earth_spares.shape(config, deepcopy(values.get("earth_spares")))
         if values.get("mars_water_recovery"):
             config["mars_water_recovery"] = deepcopy(values["mars_water_recovery"])
+        if values.get(mars_water_recovery.SETTLEMENT):
+            bill = deepcopy(values[mars_water_recovery.SETTLEMENT])
+            bill["cost"] = operating(bill.pop("bill"))
+            config[mars_water_recovery.SETTLEMENT] = bill
         config["production"].update(mars_crop_operating_cost=operating(values["plant_cycle"]),
                                     belt_ore_work_cost=operating(values["smelting"]),
                                     belt_reclaim_work_cost=operating(values["reclaim"]))

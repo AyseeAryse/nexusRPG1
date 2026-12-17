@@ -98,6 +98,7 @@ def install(state, spec, routes, zones, day):
     mars_reclaim.install(state, m)
     earth_spares.install(state, m)
     water.install(m)
+    water.install_settlement(state, m)
     materials.install(state, m)
     preventive.install(state, m)
     lunar_recovery.install(state, m)
@@ -286,7 +287,8 @@ def production(s, m, day, *, transitions=None):
         if mars_rations.KEY in m:
             bill -= mars_rations.wages(s, m, ref, accounts["mars"], moment(day))
             purpose = "Оплачены вода и энергия для фактического урожая"
-        ledger.transfer(j, ref, accounts["mars"], AGRO_OPERATIONS, bill, moment(day), purpose, ref)
+        receipt = ledger.transfer(j, ref, accounts["mars"], AGRO_OPERATIONS, bill, moment(day), purpose, ref)
+        water.settle(s, m, receipt, moment(day))
     if preventive.close(m, day, bool(crop and reuse)):
         retire_mars_part(m)
     if crop and not reuse:
