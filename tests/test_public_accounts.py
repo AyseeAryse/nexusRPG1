@@ -55,6 +55,9 @@ def test_local_public_books_reconcile_long_campaign_and_reload(game):
     supply = next(b for b in report["books"] if b["id"] == "polar_supply")
     assert supply["received"] == sum(r["credits"] for r in s.citylife[market.KEY]["policy"]["lunar"]["opening_funds"]["appropriation"])
     assert supply["internal_moves"] > 0
+    assert report["freight_contracts"]["verified"], report["freight_contracts"]
+    assert report["freight_contracts"]["additional"]["gross"] == supply["paid"]
+    assert report["freight_contracts"]["base"]["status"] == "received"
     assert client.post("/api/save", json={"slot_name": "fiscal-book"}).get_json()["success"]
     assert client.post("/api/load", json={"slot_name": "fiscal-book"}).get_json()["success"]
     assert statement(client) == report

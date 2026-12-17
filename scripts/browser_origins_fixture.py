@@ -7,6 +7,7 @@ from tempfile import mkdtemp
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINTS = {
+    "qa-l01-credit-disclosure": "Луна: приёмка и погашение ссуды из накладной",
     "qa-ceres-dividend": "Магнат: выплата только за принятую руду после защиты оборотки",
     "qa-ceres-distress": "Магнат: выкуп действующего имущественного права",
     "qa-lunar-civil-review": "Военный специалист: гражданская заявка на распределение",
@@ -85,6 +86,7 @@ def build_review(scratch):
     from tests.test_ceres_workshop_freight import review_freight
     from tests.test_ceres_workshop_water import review_workshop_water
     from src.systems import ceres_nutrients
+    from tests.test_corridor_credit_custody import prepare_freight_disclosure
     from tests.test_ceres_reserve_release import prepare as prepare_release
     from tests.test_economic_scale import standard
     from tests.test_solar_exchange import local, step
@@ -127,6 +129,12 @@ def build_review(scratch):
         assert engine.save_game("qa-ceres-dividend")["success"]
         engine, _ = prepare_review((api, client, None, paths), Environment())
         assert engine.save_game("qa-lunar-civil-review")["success"]
+        os.environ.pop(economic_scale.PROFILE_ENV,None)
+        api.engine = core.GameEngine(**{**paths,"economy_profile":False})
+        engine, _ = prepare_freight_disclosure((api, client, None, paths))
+        assert engine.save_game("qa-l01-credit-disclosure")["success"]
+        os.environ[economic_scale.PROFILE_ENV] = economic_scale.LIVING_PROFILE
+
         engine, _, day = prepare_recovery((api, client, None, paths), Environment())
         engine._advance_time(solar_exchange.moment(day)-engine._campaign_minute())
         assert engine.save_game("qa-lunar-recovery")["success"]

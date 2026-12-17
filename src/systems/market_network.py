@@ -160,13 +160,13 @@ def settle_invoice(state, order, day):
                     posting(state, order, key, CARRIER, LENDER, credit[key], day, label)
 
 
-def credit_reconciles(state, m):
+def credit_reconciles(state, m, *, entries=None):
     """Corroborate contract exposure and receipts, not only net cash."""
-    entries = state.economic_ledger["entries"]
     active = m["order"] or {}
     active_loan = active.get("credit")
     cfg = m["policy"]["credit"]
-    book = {key: row for key, row in entries.items() if key.startswith("corridor:filters:")}
+    book = entries if entries is not None else {key: row for key, row in state.economic_ledger["entries"].items()
+                                                if key.startswith("corridor:filters:")}
     debits = set()
     verified = set()
     for key, draw in book.items():

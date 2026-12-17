@@ -2340,6 +2340,32 @@ function addPublicAccounts(container, initiallyOpen = false) {
                 }
                 body.append(card);
             }
+            if (report.freight_contracts) {
+                const card = document.createElement('section');
+                card.className = 'world-market';
+                const r = report.freight_contracts;
+                add(card, 'strong', 'Расчёты по рейсам L-01');
+                if (!r.verified) {
+                    add(card, 'p', 'Расчёты не сверены; разбивка не опубликована.');
+                } else {
+                    const stage = {ordered:'утверждён', in_transit:'в рейсе', received:'принят'};
+                    add(card, 'p', 'Оплачено за принятые рейсы: ' + cash(r.gross));
+                    add(card, 'p', 'Базовый рейс: ' + stage[r.base.status] + ' · оплачено: ' + cash(r.base.gross));
+                    const b = r.additional;
+                    if (b) {
+                        add(card, 'p', 'Дополнительные партии: принято ' + b.delivered + ' модулей · оплачено ' + cash(b.gross));
+                        add(card, 'p', 'Погашено тела ссуды: ' + cash(b.principal) + ' · комиссия: ' + cash(b.interest));
+                        add(card, 'p', 'После погашения по накладным осталось ' + cash(b.cash_after_credit)
+                            + ' до учёта работ и модулей. Это не прибыль.');
+                        add(card, 'p', 'Издержки отправленных партий: модули ' + cash(b.modules)
+                            + ' · терминал ' + cash(b.handling) + ' · рейс ' + cash(b.voyage));
+                        add(card, 'p', 'Под будущую приёмку: ' + cash(b.committed) + ' · возвращено из брони: ' + cash(b.expired));
+                        if (b.outstanding) add(card, 'p', 'Ссуда в открытом рейсе: ' + cash(b.outstanding)
+                            + ' · комиссия при приёмке: ' + cash(b.pending_fee) + '. Это не долг сметы.');
+                    }
+                }
+                body.append(card);
+            }
             if (report.national_appropriations?.length) {
                 const sheet = document.createElement('section');
                 sheet.className = 'world-market';

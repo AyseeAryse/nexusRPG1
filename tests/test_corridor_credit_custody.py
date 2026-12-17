@@ -6,7 +6,7 @@ import pytest
 from src.systems import economic_ledger as ledger, economy_audit, market_network as network
 from tests.test_corridor import game  # noqa: F401
 from tests.test_corridor_commerce import DAY, accounts, setup
-from tests.test_public_accounts import bookmap
+from tests.test_public_accounts import bookmap, statement
 from tests.test_solar_exchange import local
 
 
@@ -48,6 +48,11 @@ def test_assignment_of_invoice_proceeds_is_saved_and_paid_only_after_receipt(gam
     assert before["contract_credit"] == {"principal": shortfall, "fee": expected_fee, "days": credit["due_day"] - m["epoch"]}
     assert before["received"] == 6480 and before["paid"] == 0
     assert before["balanced"]
+    pending = statement(client)["freight_contracts"]
+    assert pending["verified"] and pending["gross"] == pending["base"]["gross"]
+    assert pending["additional"]["outstanding"] == shortfall and pending["additional"]["pending_fee"] == expected_fee
+    assert pending["additional"]["committed"] == 270 and pending["additional"]["gross"] == 0
+
     for endpoint in ("/api/action", "/api/action/stream"):
         out = client.post(endpoint, json={"action": "Публичные бюджеты"}).get_json()
         assert f"тело {shortfall} ₡" in out["narrative"]
@@ -81,6 +86,21 @@ def test_assignment_of_invoice_proceeds_is_saved_and_paid_only_after_receipt(gam
         assert report["received"] == 6480 and report["paid"] == 270 and report["cash"] == 6210
         assert report["payment_types"] == [{"label": "Принятая перевозка или поставка", "amount": 270, "unit": "₡"}]
         assert report["balanced"]
+        freight = statement(client)["freight_contracts"]
+        assert freight["verified"] and freight["gross"] == freight["base"]["gross"] + 270
+        extra = freight["additional"]
+        assert extra["gross"] == 270 and extra["delivered"] == 2
+        assert (extra["committed"],extra["outstanding"],extra["pending_fee"]) == (0,0,0)
+        assert (extra["principal"],extra["interest"],extra["cash_after_credit"]) == (shortfall,expected_fee,net)
+        assert extra["carrier_wire"] == (270 if legacy else net)
+        assert sum(extra[k] for k in ("modules","handling","voyage")) == network.dispatch_cost(spec)
+        assert not any(k in repr(freight) for k in (network.CARRIER,network.LENDER,network.ESCROW))
+        key = ref + ":handling"
+        original_row = j["entries"][key]
+        j["entries"][key] = dict(original_row, minute=original_row["minute"] + 1)
+        assert statement(client)["freight_contracts"] == {"verified":False}
+        j["entries"][key] = original_row
+
         assert any("погашена после приёмки" in x["text"] for x in client.get("/api/world").get_json()["cargo_news"])
         accounts(s, m)
         posted = {key: row for key, row in j["entries"].items() if key.startswith(ref + ":")}
@@ -118,3 +138,38 @@ def test_debt_one_credit_above_invoice_prevents_loading(game):
     assert m["in_transit"] == 0 and not m["received"]
     assert ledger.balance(j, network.ESCROW) == 270 and ledger.balance(j, network.LENDER) == 400
     accounts(s, m)
+
+
+def prepare_freight_disclosure(game):
+    api, client, s, m, _, _ = setup(game)
+    e = api.engine
+    spec = m["policy"]["lunar"]
+    spec["reorder_at_or_below"] = 12
+    j = s.economic_ledger
+    shortfall = min(132, m["policy"]["credit"]["draw_cap"])
+    left = network.dispatch_cost(spec) - shortfall
+    ledger.transfer(j,"qa:past-carrier-cost",network.CARRIER,network.CREW,
+                    ledger.balance(j,network.CARRIER)-left,e._campaign_minute(),"Предыдущие работы","qa")
+    e._advance_time(15 * DAY)
+    order = m["order"]
+    assert order and order["credit"]["principal"] == shortfall
+    zone = next(z["key"] for geo,z in e.streets.items() if geo[:2] == ("Луна","Южнополярная колония"))
+    local(e,zone)
+    next_day = (order["arrival_day"] - 1) * DAY + 480
+    e._advance_time(next_day - e._campaign_minute())
+    assert statement(client)["freight_contracts"]["additional"]["outstanding"] == shortfall
+    return e,order
+
+
+def test_refunded_booking_does_not_look_like_paid_freight(game):
+    api,client,s,m,_,_ = setup(game)
+    e = api.engine
+    m["policy"]["closures"] = [[15, 60]]
+    m["policy"]["lunar"]["reorder_at_or_below"] = 12
+    e._advance_time(45 * DAY)
+    lunar = next(z["key"] for key,z in e.streets.items() if key[:2] == ("Луна","Южнополярная колония"))
+    local(e,lunar)
+    r = statement(client)["freight_contracts"]
+    assert r["verified"] and r["additional"]["expired"] == 270
+    assert r["additional"]["gross"] == r["additional"]["draw"] == r["additional"]["delivered"] == 0
+    assert r["gross"] == r["base"]["gross"]
