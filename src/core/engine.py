@@ -27,7 +27,7 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
 from src.systems import ceres_treasury, civic_shift, economic_scale, mineral_market, public_accounts
-from src.systems import local_payroll, district_incidents, lunar_filters, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import local_payroll, district_incidents, lunar_filters, lunar_service_review, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -572,6 +572,10 @@ class GameEngine:
         opening = opening_flight.route(self, action.strip())
         if opening is not None:
             return {"immediate": opening}
+
+        civil_review = lunar_service_review.route(self, action.strip())
+        if civil_review is not None:
+            return {"immediate": civil_review}
 
         cargo_duty = freight_watch.route(self, action.strip())
         if cargo_duty is not None:
@@ -1145,6 +1149,10 @@ class GameEngine:
         parts.extend(orbit.prompt(self, action))
         parts.extend(r["source"] + " · " + r["text"] for r in ghetto.public_feed(self.state, self._campaign_minute()))
         parts.extend(lunar_filters.prompt(self.state))
+        if lunar_service_review.options(self):
+            parts.append("В мастерской Лунной перемычки герой вправе подать подтверждение реальной задержки. "
+                         "Решает гражданская смена на ближайшем расчёте; заявка не является приказом, "
+                         "выдачей модуля или правом распоряжаться грузом.")
         parts.extend(solar_exchange.prompt(self.state))
         if restart_council.options(self):
             parts.append("Совет Белого Сада принимает петицию увеличить запас при следующем расчёте. "
