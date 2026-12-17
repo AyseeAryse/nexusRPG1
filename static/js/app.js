@@ -2032,6 +2032,7 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
             if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.ceres_nutrient_corridor) line(trade.ceres_nutrient_corridor.line);
             if (trade.ceres_local_food) {
                 const trial = trade.ceres_local_food;
                 const status = {candidate:'Разведка не начата', survey:'Обследование идёт', dry:'Пригодная вода не подтверждена',
