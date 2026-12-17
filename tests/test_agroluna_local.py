@@ -133,3 +133,52 @@ def test_existing_safe_profile_never_gains_the_pilot_from_host_flags(game, monke
     step(e, 150)
     assert pilot.public(e.state.solar_exchange) is None
     assert pilot.SERVICE not in e.state.economic_ledger["accounts"]
+
+
+def test_cadence_uses_stock_instead_of_paying_or_wearing_module(game, monkeypatch):
+    enable(monkeypatch, False)
+    monkeypatch.setenv(agroluna.CADENCE_FLAG, "1")
+    api, client, s = prepare(game)
+    e, m, j = api.engine, s.solar_exchange, s.economic_ledger
+    m["opening"]["moon_food"] = m["stock"]["moon_food"] = 30
+    m["opening"]["moon_farm_kits"] = m["stock"]["moon_farm_kits"] = 2
+    start_cash = ledger.balance(j, agroluna.FARM)
+    local(e, m["cfg"]["districts"]["moon"])
+    step(e, 120)
+    assert m["reports"][-1]["agroluna"]["stock_hold"]
+    assert "Новый цикл не оплачен" in repr(client.get("/api/world").get_json()["solar_news"])
+    assert m["stock"]["moon_food"] == 18
+    assert m["stock"]["moon_farm_kits"] == 2
+    assert ledger.balance(j, agroluna.FARM) == start_cash
+    assert e.save_game("stock-cadence")["success"]
+    step(e, 30)
+    assert m["stock"]["moon_food"] == 42
+    assert m[agroluna.KEY]["charges"] == 5
+    assert ledger.balance(j, agroluna.FARM) == start_cash - 1220
+    expected = deepcopy((m, j))
+    monkeypatch.setenv(agroluna.CADENCE_FLAG, "0")
+    assert e.load_game("stock-cadence")["success"]
+    step(e, 15)
+    step(e, 15)
+    assert (e.state.solar_exchange, e.state.economic_ledger) == expected
+
+
+def test_optional_lunar_cadence_pair(game, monkeypatch):
+    import os
+    import pytest
+    if os.environ.get("NEXUS_AGROLUNA_CADENCE_SOAK") != "225":
+        pytest.skip("set NEXUS_AGROLUNA_CADENCE_SOAK=225 to price the operating trade-off")
+    monkeypatch.setenv("NEXUS_ECONOMY_PRESET","solar-living-2387")
+    enable(monkeypatch, False)
+    keys = ("unfed_belt","unfed_mars","made_moon_food","eaten_moon_food","moon_harvests",
+            "sent_moon_food","sent_moon_scrap","made_mars_food","tracked_repairs",
+            "received_moon_farm_kits","received_belt_food")
+    for cadence in (False,True):
+        monkeypatch.setenv(agroluna.CADENCE_FLAG, str(int(cadence)))
+        api, _, s, _ = standard(game)
+        for a,b in ((0,95),(95,175),(175,225)):
+            step(api.engine,(b-a)*365)
+            m = s.solar_exchange
+            print("CADENCE",cadence,b,{k:m["totals"].get(k,0) for k in keys},
+                  ledger.balance(s.economic_ledger,agroluna.FARM),
+                  len(s.economic_ledger["entries"]),flush=True)
