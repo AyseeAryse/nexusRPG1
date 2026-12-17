@@ -8,6 +8,7 @@ from copy import deepcopy
 
 from . import freight_tender as tender, economic_scale as econ, ceres_treasury as treasury, mineral_market as minerals
 from . import freight_watch as watch, freight_dividend as dividend, mars_ration_coop as mars_rations, solar_restart as restart, agroluna, agroluna_local, mars_reclaim, earth_spares, garden_docket
+from . import ceres_food
 from . import mars_material_recovery as materials, mars_preventive_service as preventive, production_stoppage as stoppage, supply_situation
 from . import economic_ledger as ledger, polar_procurement as polar, ration_finance as ration, mars_water_recovery as water, lunar_recovery
 
@@ -94,6 +95,7 @@ def install(state, spec, routes, zones, day):
     dividend.install(state, m)
     mars_rations.install(state, m)
     restart.install(state, m)
+    ceres_food.install(state, m)
     agroluna.install(state, m)
     agroluna_local.install(state, m)
     mars_reclaim.install(state, m)
@@ -299,6 +301,7 @@ def production(s, m, day, *, transitions=None):
             retire_mars_part(m)
     stock["mars_food"] += crop
     amount(m, "made_mars_food", crop)
+    ceres_food.harvest(s, m, day, moment(day), amount)
     for key in ("mars", "belt"):
         rations = p[f"{key}_local_food"]
         ate = min(rations, stock[f"{key}_food"] if key == "mars" else restart.unreserved_food(m))
@@ -314,6 +317,7 @@ def production(s, m, day, *, transitions=None):
         amount(m, f"unfed_{key}", rations - ate)
         if key == "belt":
             restart.reserve(m, m["belt_unfed"])
+            ceres_food.collect(m, ate)
         if key == "mars":
             ration_receipt = mars_rations.consume(s, m, ate, prior_ration_budget, accounts["mars"], moment(day), day)
     # Enough actual meals for the booked shop crew. Workshop reclaims returned
@@ -496,6 +500,11 @@ def open_day(s, day):
         dividends = dividend.distribute(s, m, moment(day))
         if dividends:
             report["freight_dividend"] = dividends
+        if local_food := ceres_food.procure(s, m, day, moment(day), amount):
+            report[ceres_food.KEY] = local_food
+        if local := m.get(ceres_food.KEY, {}).get("last"):
+            if local["day"] == day:
+                report["ceres_food_accepted"] = local["accepted"]
         if contest:
             report["freight_tender"] = contest
     if recent:
@@ -628,6 +637,10 @@ def feed(s):
             lines.extend(labels[x] for x in service_actions)
         if key == "mars" and report.get("mars_materials_started"):
             lines.append("Белый Сад: начата оплаченная переработка списанных корпусов; готового узла ещё нет.")
+        if key == "belt" and (phase := report.get(ceres_food.KEY)):
+            lines.append(ceres_food.LABELS[phase])
+        if key == "belt" and (accepted := report.get("ceres_food_accepted")):
+            lines.append(f"Церера: принято и оплачено местных партий питания: {accepted}.")
         if key == "belt" and report.get("restart_meals"):
             lines.append(f"Из резерва пусковой смены выдано партий пайков: {report['restart_meals']}.")
         if key == "belt" and report.get("civic_restart_meals"):
@@ -721,6 +734,8 @@ def view(s):
             data["retail_packs"] = retail_food(m,key)
             data["packs_per_lot"] = econ.size(m["cfg"]["retail"])
         data["retail_district"] = m["retail_districts"][key]
+        if key == "belt" and (trial := ceres_food.public(m)) is not None:
+            data[ceres_food.KEY] = trial
         if key == "belt" and (release := restart.public_release(m)):
             data[restart.RELIEF] = release
         if key == "belt" and data["shortage"]:
@@ -846,8 +861,8 @@ def check(s):
     order_total = sum(r["value"] + r["freight"] for r in m["orders"])
     balances = {
         "mars_food": opening["mars_food"] + g("made_mars_food",0) - g("eaten_mars_food",0) - g("sent_mars_food",0) - g("sold_mars_food",0),
-        "belt_food": opening["belt_food"] + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
-        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sent_belt_farm_kits",0) - g("sold_belt_parts",0),
+        "belt_food": opening["belt_food"] + g("made_belt_local_food",0) + g("received_belt_food",0) - g("eaten_belt_food",0) - g("sold_belt_food",0),
+        "belt_parts": opening["belt_parts"] + g("made_belt_parts",0) - g("sent_belt_parts",0) - g("sent_belt_farm_kits",0) - g("st07_fitted_parts",0) - g("sold_belt_parts",0),
         "mars_parts": opening["mars_parts"] + g("received_mars_parts",0) + g("refurbished_mars_parts",0) + g("remade_mars_parts",0) - g("used_mars_parts",0),
         "moon_parts": opening["moon_parts"] + g("received_moon_parts",0) - g("used_moon_parts",0),
         "belt_ore": opening["belt_ore"] - g("used_ore",0),
@@ -893,6 +908,7 @@ def check(s):
         **mars_rations.check(s, m),
         **preventive.check(s, m),
         **restart.check(s, m),
+        **ceres_food.check(s, m),
         **agroluna.check(s, m),
         **agroluna_local.check(s, m),
         **mars_reclaim.check(s, m),

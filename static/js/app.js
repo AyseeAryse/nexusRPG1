@@ -2032,6 +2032,16 @@ async function renderWorldPanel(container, refresh = false) {
                     + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
             }
             if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.ceres_local_food) {
+                const trial = trade.ceres_local_food;
+                const status = {candidate:'Разведка не начата', survey:'Обследование идёт', dry:'Пригодная вода не подтверждена',
+                    proved:'Вода подтверждена, площадка не введена', fitting:'Монтаж и испытания',
+                    ready:'Участок допущен к работе', depleted:'Подтверждённый запас воды исчерпан'};
+                if (trial.frames) line('Монтаж: возвратные каркасы — ' + trial.frames + '. Ремонтные лоты не списаны.');
+                line('Продовольственный участок Цереры: ' + (status[trial.phase] || 'нет данных') +
+                    ' · принято местных партий: ' + (trial.accepted || 0) +
+                    (trial.due == null ? '' : ' · следующая проверка день ' + trial.due));
+            }
             if (trade.agroluna_local_refit) {
                 const refit = trade.agroluna_local_refit;
                 line('NF31 · местных восстановлений оплачено: ' + refit.paid_refits + ' · установлено узлов: '

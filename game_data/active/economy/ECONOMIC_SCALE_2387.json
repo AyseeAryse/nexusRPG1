@@ -75,6 +75,14 @@
       "bill": {"crew_shifts": 4, "inspection_heat_and_power": 420},
       "basis": "Проверочный договор NF31 с местной мастерской на ограниченную перенастройку оплаченного возвратного лома. L-BIO и переработка F-04; предложение, не новый источник сырья."
     },
+    "ceres_local_food": {
+      "survey_days": 90, "fitting_days": 60, "survey_bill": {"crew_shifts": 120, "drilling_and_analysis": 24000},
+      "fitting_bill": {"crew_shifts": 180, "containment_and_power": 38400},
+      "crop_bill": {"crew_shifts": 8, "power_and_sanitation": 640},
+      "crop": 12, "minimum_water": 180, "water_span": 2400, "parts": 2, "part_floor": 3, "lots_per_liner": 24,
+      "nutrient_cap": 1200, "trigger_ore": 36,
+      "basis": "ST-07, проверочный вариант: обследование возможного водного участка и монтаж в существующем сервисном узле. Местное питание зависит от подтверждённой воды, собранных пищевых возвратов и оплаченной эксплуатации. Не новые поселения и не бесплатный ресурс."
+    },
     "restart_compact": {"reserve_meals": 12, "reserve_below_ore": 45, "lots": 2, "repay_pct": 25, "protect_working_cash": true, "reserve_release": {"wait_cycles": 3, "max_lots": 3, "basis": "Опытное дополнение к договору Белого Сада и Цереры: неподвижный запас допускается в местную выдачу после трёх полных циклов физического тупика, не более трёх партий за цикл."}, "basis": "Договор взаимного перезапуска Белого Сада и Цереры: физический резерв продовольствия, аварийная партия деталей и аванс в счёт последующих реально принятых поставок."},
     "freight_watch": {"min_skill": 3, "window_days": 3, "minutes": 45},
     "freight_tender": {
