@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, lunar_fiscal, market_network, mineral_market, polar_procurement, regional_work
+from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, lunar_fiscal, market_network, mars_water_recovery as water, mineral_market, polar_procurement, regional_work, solar_exchange
 
 DAY = 1440
 WINDOW = 30
@@ -14,6 +14,7 @@ EARNS = {
     "fees": "Инфраструктурные сборы",
     "royalties": "Роялти по принятой руде",
     "community": "Добровольное финансирование",
+    "utility": "Вода и энергия фактических тепличных циклов",
     "other_in": "Прочие поступления",
 }
 SPENDS = {
@@ -22,12 +23,16 @@ SPENDS = {
     "repair": "Восстановленные фильтры",
     "maintenance": "Содержание инфраструктуры",
     "survey": "Оплаченная разведка",
+    "utility_cost": "Оплаченные насосы и технические смены",
+    "utility_spares": "Средства под отправленную оснастку",
     "other_out": "Прочие выплаты",
 }
 
 
 def _kind(entry_id, direction):
     if direction == "in":
+        if entry_id.startswith("solar:harvest:"):
+            return "utility"
         if entry_id.startswith("polar_procurement:voluntary:"):
             return "community"
         if entry_id.startswith(("polar_procurement:contribution:", "charter_budget:", "corridor:grant:")):
@@ -37,6 +42,10 @@ def _kind(entry_id, direction):
         if entry_id.startswith(("ceres:site-dues:", "ceres:asset:")):
             return "fees"
         return "other_in"
+    if entry_id.endswith(":pump-settled"):
+        return "utility_cost"
+    if entry_id.endswith(water.LEG):
+        return "utility_spares"
     if entry_id.startswith("regional:") and (":site:" in entry_id or entry_id.endswith(":player")):
         return "wages"
     if (entry_id.startswith("polar_procurement:settle:") or entry_id.endswith(":received")
@@ -92,6 +101,10 @@ def _scopes(s):
                  (market_network.ESCROW, "Под размещённую поставку")],
                 [_fact("Заказанные модули до приёмки", (extra["order"] or {}).get("quantity", 0), "шт.")],
             ))
+    if (m and m["active"] and water.SETTLEMENT in m and planet == m["ports"]["mars"]["planet"]
+            and loc.get("city") == m["ports"]["mars"]["city"]):
+        scopes.append(("white_garden_water", "Водная служба Белого Сада",
+                       [(water.SOURCE, "Касса оплаченных тепличных услуг")], []))
     if (m and m["active"] and planet == m["ports"]["belt"]["planet"]
             and loc.get("city") == m["ports"]["belt"]["city"]
             and (t := ceres_treasury.state(m))):
@@ -195,6 +208,22 @@ def view(s, now):
             "payment_types": [_fact(label, fact["out"][key]) for key, label in SPENDS.items() if fact["out"].get(key)],
             "accounts": rows, "separate_facts": facts,
         })
+        if name == "white_garden_water":
+            result = books[-1]
+            proved = result["balanced"] and all(water.check(s, s.solar_exchange, solar_exchange.ESCROW).values())
+            position = water.statement(s, s.solar_exchange) if proved else None
+            result["utility_reconciled"] = proved
+            if position is not None:
+                result["utility_position"] = position
+                result["separate_facts"].extend([
+                    _fact("Остаток выручки после расходов, до перечисления под груз", position["net"]),
+                    _fact("Защищённый минимум работы водной службы", position["minimum"]),
+                    _fact("В резерве под ещё не принятые узлы", position["pending"]),
+                    _fact("Списано под принятые узлы", position["disbursed"]),
+                    _fact("Предел по выручке после обязательного резерва", position["budget_limit"]),
+                    _fact("Предельное число узлов с учётом склада и лимита договора", position["compatible_unbooked"], "шт."),
+                    _fact("Предел участия после проверки склада, не обещание закупки", position["available"]),
+                ])
         if name == "industrial_charter":
             position = ceres_fiscal.liquidity(treasury, cash)
             # Even aggregate operator arrears can reveal a single private
@@ -243,6 +272,13 @@ def route(e, action):
         label = "сверено" if b["balanced"] else "остаток расходится с проводками"
         lines.append(f"{b['title']}: {b['opening']} ₡ на старте, получено {b['received']} ₡, "
                      f"оплачено {b['paid']} ₡, остаток {b['cash']} ₡ ({label}).")
+        if position := b.get("utility_position"):
+            lines.append(f"Из оплаты теплиц ушло на насосы и смены: {position['paid']} ₡. "
+                         f"Под узлы в пути удержано {position['pending']} ₡; "
+                         f"по принятому грузу перечислено {position['disbursed']} ₡. "
+                         f"Текущий предел участия {position['available']} ₡, не утверждённая закупка.")
+        elif b.get("utility_reconciled") is False:
+            lines.append("Доступные суммы водной службы не публикуются до сверки услуг и грузов.")
         if pos := b.get("fiscal_position"):
             lines.append(f"Просрочено по содержанию: {pos['service_payable']} ₡. "
                          "Неоплаченные сборы операторов в кассу не входят; суммы закрыты.")

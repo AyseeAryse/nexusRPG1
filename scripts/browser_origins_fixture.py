@@ -9,7 +9,7 @@ from src.systems import economic_scale
 from tests.test_magnate_concession import prepare
 from tests.test_lunar_service_review import prepare as prepare_review
 from tests.test_lunar_recovery import scenario as prepare_recovery
-from src.systems import lunar_recovery, solar_exchange
+from src.systems import lunar_recovery, mars_water_recovery, solar_exchange
 from tests.test_economic_scale import standard
 from tests.test_solar_exchange import local, step
 
@@ -56,6 +56,13 @@ def main():
         step(engine, 120)
         local(engine, "farm")
         assert engine.save_game("qa-production-stoppage")["success"]
+        os.environ[mars_water_recovery.SETTLEMENT_FLAG] = "1"
+        standard((api, client, None, paths))
+        engine = api.engine
+        step(engine, 120)
+        local(engine, "farm")
+        assert engine.save_game("qa-mars-utility")["success"]
+        os.environ.pop(mars_water_recovery.SETTLEMENT_FLAG, None)
     api.engine = GameEngine(**paths)
     api.app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 

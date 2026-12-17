@@ -2203,6 +2203,7 @@ function addPublicAccounts(container, initiallyOpen = false) {
                 for (const row of book.receipt_types) add(card, 'p', row.label + ': +' + cash(row.amount));
                 for (const row of book.payment_types) add(card, 'p', row.label + ': −' + cash(row.amount));
                 for (const row of book.separate_facts) add(card, 'p', row.label + ': ' + row.amount + ' ' + row.unit);
+                if (book.utility_reconciled === false) add(card, 'p', 'Доступные суммы водной службы скрыты до сверки услуг и грузов.');
                 const fiscal = book.fiscal_position;
                 if (fiscal) {
                     add(card, 'strong', 'Что фонд может потратить');
