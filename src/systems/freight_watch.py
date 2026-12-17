@@ -7,6 +7,7 @@ RESERVE = "Solar:reserved_manifest_wages"
 WALLET = "hero:wallet"
 PREFIX = "Грузовая вахта · "
 PRACTICUM_PREFIX = "Практика в порту · "
+ACADEMIC_RECEIPT = "last_port_practicum"
 DAY = 1440
 
 
@@ -53,16 +54,83 @@ def expire(s, m, now):
             watches.pop(ref)
 
 
+def _posting(j, ref, kind, payer, payee, *, external=False):
+    """Match authoritative journal legs, not just an extant event label."""
+    key = f"{ref}:{kind}"
+    entry = j["entries"].get(key)
+    if (entry and entry["id"] == key and entry["reference"] == ref
+            and entry["payer"] == payer and entry["payee"] == payee
+            and not entry.get("payer_external") and not entry.get("imported")
+            and bool(entry.get("payee_external")) == external
+            and type(entry["amount"]) is int and entry["amount"] > 0
+            and type(entry["minute"]) is int):
+        return entry
+    return None
+
+
+def _accepted(m, j, ref, handler, held):
+    from .solar_exchange import ESCROW
+
+    # Lane identifier and settlement only; former broadcasts can expire.
+    parts = ref.split(":")
+    if len(parts) != 3 or parts[0] != "solar":
+        return None
+    lane = next((x for x in m["cfg"]["lanes"] if x["id"] == parts[1]
+                 and x["route"] == freight_tender.ROUTE), None)
+    if not lane:
+        return None
+    buyer = m["cfg"]["operating_accounts"][lane["to"]]
+    seller = m["cfg"]["operating_accounts"][lane["from"]]
+    value = _posting(j, ref, "value", ESCROW, seller)
+    freight = _posting(j, ref, "freight", ESCROW, handler)
+    if (value and freight and value["minute"] == freight["minute"] == held["minute"]
+            and handler == m["cfg"]["operating_accounts"]["belt"]
+            and held["amount"] == min(m["cfg"][KEY]["wage"], freight["amount"] // 2)):
+        return lane, freight["minute"]
+    return None
+
+
+def practicum_receipt(s, case):
+    """The trainee's bounded private career record, only from settled legs."""
+    ref = case.get(ACADEMIC_RECEIPT)
+    m, j = s.solar_exchange, s.economic_ledger
+    if not (isinstance(ref, str) and m and KEY in m["cfg"] and j
+            and academic.role(case, s.id) == "trainee"
+            and case.get("practical") and (case.get("decision") or {}).get("author")):
+        return None
+    handler = m["cfg"]["operating_accounts"]["belt"]
+    held = _posting(j, ref, "watch-hold", handler, RESERVE)
+    paid = _posting(j, ref, "watch-pay", RESERVE, WALLET, external=True)
+    supervised = _posting(j, ref, "watch-supervisor", RESERVE, handler)
+    if not (held and paid and supervised and paid["amount"] == held["amount"] // 2
+            and held["amount"] == paid["amount"] + supervised["amount"]
+            and paid["minute"] == supervised["minute"]
+            and ref not in m.get(KEY, {}) and ref + ":watch-fallback" not in j["entries"]):
+        return None
+    accept = _accepted(m, j, ref, handler, held)
+    if not accept:
+        return None
+    lane, landed = accept
+    terms = m["cfg"][KEY]
+    if not landed + terms["minutes"] <= paid["minute"] < landed + terms["window_days"] * DAY:
+        return None
+    return {"port": m["ports"][lane["to"]]["city"], "paid": paid["amount"], "supervised": True}
+
+
 def check(s, m):
     watches = m.get(KEY)
     if watches is None:
         return {}
     j = s.economic_ledger
-    return {"solar_watch_reserve": ledger.balance(j, RESERVE) == sum(row["wage"] for row in watches.values()),
+    case = s.citylife.get("academic_case", {})
+    records = ({"solar_supervised_practicum": practicum_receipt(s, case) is not None}
+               if ACADEMIC_RECEIPT in case else {})
+    return {**records, "solar_watch_reserve": ledger.balance(j, RESERVE) == sum(row["wage"] for row in watches.values()),
             "solar_watch_open": all(
-                (hold := j["entries"].get(ref + ":watch-hold")) is not None
-                and hold["payer"] == row["handler"] and hold["payee"] == RESERVE
-                and hold["amount"] == row["wage"] and ref + ":watch-pay" not in j["entries"]
+                (hold := _posting(j, ref, "watch-hold", row["handler"], RESERVE)) is not None
+                and hold["amount"] == row["wage"] and hold["minute"] == row["since"]
+                and (accepted := _accepted(m, j, ref, row["handler"], hold))
+                and accepted[0]["to"] == row["port"] and ref + ":watch-pay" not in j["entries"]
                 and ref + ":watch-fallback" not in j["entries"]
                 and ref + ":watch-supervisor" not in j["entries"] for ref, row in watches.items())}
 
@@ -121,7 +189,10 @@ def route(e, action):
     row = m[KEY][ref]
     minutes = m["cfg"][KEY]["minutes"]
     j = s.economic_ledger
-    if (ledger.balance(j, RESERVE) < row["wage"]
+    held = _posting(j, ref, "watch-hold", row["handler"], RESERVE)
+    accepted = _accepted(m, j, ref, row["handler"], held) if held else None
+    if (not accepted or accepted[0]["to"] != row["port"] or accepted[1] != row["since"]
+            or held["amount"] != row["wage"] or ledger.balance(j, RESERVE) < row["wage"]
             or any(ref + suffix in j["entries"] for suffix in
                    (":watch-pay", ":watch-fallback", ":watch-supervisor"))):
         return {"error": "Оплата по ведомости больше не подтверждается.", "game_state": e._get_client_state()}
@@ -134,6 +205,8 @@ def route(e, action):
         ledger.transfer(j, ref + ":watch-supervisor", RESERVE, row["handler"], row["wage"] - wage,
                         minute, "Доля штатной смены за надзор и подпись ведомости", ref)
     m[KEY].pop(ref)
+    if trainee:
+        s.citylife["academic_case"][ACADEMIC_RECEIPT] = ref
     s.conversation_history.append({"role": "user", "content": match["title"]})
     narrative = (f"Наставник подписал ведомость. Оплата за сверку телеметрии: {wage} ₡." if trainee
                  else f"Ведомость сверена. Оплата вахты: {wage} ₡.")

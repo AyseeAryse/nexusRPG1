@@ -14,7 +14,18 @@ try{
 const p=await b.newPage({viewport:{width:1440,height:900}});
 p.setDefaultTimeout(6500);
 const errs=[];
-const api=async(path)=>{let r=await p.request.get(url+path);assert.ok(r.ok(),path+': '+r.status());return r.json()};
+const api=async(path)=>{
+    // The real server can be in a brief state read or committing a prior turn.
+    // Retry idempotent QA GETs only; player actions are never replayed.
+    let r;
+    for(let n=0;n<6;n++){
+        r=await p.request.get(url+path);
+        if(r.status()!==409) break;
+        await new Promise(resolve=>setTimeout(resolve,75));
+    }
+    assert.ok(r.ok(),path+': '+r.status());
+    return r.json();
+};
 const state=()=>api('/api/state');
 const world=()=>api('/api/world');
 const click=(selector)=>p.locator(selector).click();
@@ -53,7 +64,7 @@ await menu();
 await p.getByText('Проверочная сборка · модель отключена · сейвы изолированы').waitFor();
 const review = await api('/api/review');
 assert.equal(review.live_model, false);
-assert.equal(Object.keys(review.checkpoints).length, 6);
+assert.equal(Object.keys(review.checkpoints).length, 7);
 assert.equal((await p.request.post(url+'/api/settings',{data:{backend:'cloud_api',cloud_url:'http://127.0.0.1:2'}})).status(),409);
 assert.equal((await api('/api/status')).ai.backend,'review-offline');
 await inMenu(button('Свободная игра с ведущим'));
@@ -227,6 +238,72 @@ assert.equal((await world()).solar_trade.reserve_release.issued_lots,3);
 assert.equal((await world()).solar_trade.reserve_release.last_day,240);
 await p.locator('#side-panel-content').getByText(/День 240 · населению выдано партий пайков: 3.*Промышленного перезапуска не было/).waitFor();
 console.log('PASS Ceres civic release: one real turn hands out three stored lots, no restart');
+await menu();
+await inMenu(button('Новая история · Ребёнок из гетто'));
+await p.locator('#ghetto-player-name').fill('QA Ребёнок');
+await button('Начать: «До последней двери»').click();
+await game();
+let child = await state();
+assert.equal(child.character.age,12);
+assert.equal(child.character.credits,0);
+assert.equal(child.ghetto.deadline,'22:00');
+await action(button(/Оставить дело и идти дальше/));
+assert.equal((await state()).ghetto,null);
+await waitDay();
+child = await state();
+assert.equal(child.character.credits,0);
+assert.match(child.ghetto_history.join(' '),/по предписанию бюро/);
+let children = (await world()).district_news.filter(n=>n.id==='ghetto:shelter:opening');
+assert.equal(children.length,1);
+assert.match(children[0].text,/не текущая доступность/);
+const childSlot = await save();
+await menu(); await load(childSlot);
+assert.deepEqual((await world()).district_news.filter(n=>n.id==='ghetto:shelter:opening'),children);
+console.log('PASS child: real entry, walk away, neighborhood resolves overnight, stays after reload');
+
+await menu();
+await p.getByText('Академический мыс · Кому принадлежит работа?',{exact:true}).click();
+await inMenu(button('Учебный старт · Стажёр'));
+await click('#cstep-0 .mode-card:last-child');
+await p.locator('#inp-char-name').fill('QA Стажёр');
+await click('#cstep-1 button:last-child');
+await p.locator('#origins-list .option-name').getByText('Дитя Трущоб',{exact:true}).click();
+await click('#btn-origin-next');
+await p.locator('#formative-list .option-card:not(.excluded)').first().click();
+await click('#btn-fy-next');
+await p.locator('#spec-list .option-card:not(.excluded)').first().click();
+await click('#btn-spec-next');
+await click('#cstep-5 .step-nav button:last-child');
+await game();
+assert.equal((await state()).academic_case.role,'trainee');
+for(const label of [/Идти к журналу телеметрии/,/Открыть свою запись телеметрии/,/Вернуться в зал слушаний/,
+                     /Подать запись телеметрии секретарю/,/Дать слушанию пройти/,/Идти на практику в обсерваторию/,/Пройти допуск к практике/]){
+    await action(button(label));
+}
+assert.equal((await state()).academic_case.practical,true);
+assert.equal((await state()).academic_case.decision.signed_by,'Хаяси Рэй');
+assert.equal((await state()).academic_case.port_practicum,undefined);
+console.log('PASS academic: real menu through hearing and approval, no unearned port credential');
+
+await menu();
+await inMenu(button('Загрузить кампанию'));
+await button('Загрузить · qa-solar-trainee').click();
+await game();
+if (!await worldNav.isVisible()) await button('Разделы').click();
+await worldNav.click();
+const training = p.locator('#side-panel-content').getByRole('button',{name:/Сверить телеметрию с наставником.*60 ₡/});
+await training.waitFor();
+const beforeTraining = (await state()).character.credits;
+await action(training);
+const afterTraining = await state();
+assert.equal(afterTraining.character.credits,beforeTraining+60);
+assert.equal(afterTraining.academic_case.port_practicum.paid,60);
+await p.locator('#academic-status').getByText(/Ведомость подписал наставник; выплачено 60/).waitFor();
+await worldNav.click();
+const trainingSlot = await save();
+await menu(); await load(trainingSlot);
+assert.deepEqual((await state()).academic_case.port_practicum,afterTraining.academic_case.port_practicum);
+console.log('PASS trainee: earned from accepted cargo, approved receipt visible, preserved after reload');
 assert.deepEqual(errs,[]);console.log('PASS all; action requests:',turns.length);
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

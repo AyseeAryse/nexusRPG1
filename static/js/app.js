@@ -1292,6 +1292,10 @@ function renderAcademic(caseView) {
     if (caseView.role === 'trainee') {
         const roster = {scheduled: 'Запись на следующую смену откроется через 10 суток после слушания.', open: caseView.practical ? 'Запись на следующую смену открыта.' : 'Для записи нужна первая практика.', registered: 'Место в следующей смене закреплено.', closed: 'Запись на следующую смену закрыта.'};
         if (roster[caseView.roster]) status += ' ' + roster[caseView.roster];
+        if (caseView.port_practicum) {
+            const verified = caseView.port_practicum;
+            status += ` Принята портовая практика: ${verified.port}. Ведомость подписал наставник; выплачено ${verified.paid} ₡.`;
+        }
     }
     setText('academic-status', status);
     setText('academic-document', caseView.evidence || '');

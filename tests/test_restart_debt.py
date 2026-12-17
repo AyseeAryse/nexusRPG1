@@ -134,7 +134,7 @@ def test_petition_requires_local_sponsor_then_council_decides_one_receipt(game):
         ledger.open_account(j,"fixture:petition-prior-costs",0,"Existing invoice paid before sale")
         ledger.transfer(j, "fixture:prepaid-cost", mars, "fixture:petition-prior-costs",
                         ledger.balance(j,mars),minute,"Existing paid invoice","fixture")
-        ref = "fixture:second-received-belt-food"
+        ref = f"solar:mars_to_belt_food:{day - 100}"
         n, amount, freight = 14, 5_040, 340
         # Keep real cash, slots and material audited; this fixture makes a
         # correctly funded voyage available for an exactly timed acceptance.

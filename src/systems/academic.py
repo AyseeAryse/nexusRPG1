@@ -152,6 +152,10 @@ def view(state, now):
                       submitted=case["submitted"], extension_requested=case["extension_requested"],
                       access=access, practical=case["practical"], clerk=case["clerk"],
                       roster=enrollment)
+        if "last_port_practicum" in case:
+            from .freight_watch import practicum_receipt
+            if receipt := practicum_receipt(state, case):
+                result["port_practicum"] = receipt
     elif clerk:
         due = case.get("packet_due")
         packet = ("registered" if case["submitted"] else "delivered" if case.get("packet_delivered")
@@ -187,6 +191,9 @@ def facts(current):
         else:
             parts.append(f"До слушания {current['minutes_left']} мин. Решение не подписано. "
                          + ("Материал зарегистрирован." if current["submitted"] else "Доказательство ещё не зарегистрировано."))
+        if role_name == "trainee" and (receipt := current.get("port_practicum")):
+            parts.append(f"Принята портовая практика: {receipt['port']}, наставник подписал ведомость, "
+                         f"выплачено {receipt['paid']} ₡. Это не допуск пилота.")
         if role_name == "clerk":
             parts.append({"registered":"Выписка в деле.", "delivered":"Выписка поступила.",
                           "pending":"Ответ лаборатории ещё не поступил.", "missing":"Выписка отсутствует."}[current["packet"]])
