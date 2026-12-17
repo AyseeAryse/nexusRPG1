@@ -1,7 +1,55 @@
 """Campaign cash subledger. Player wallet is still owned by the legacy engine."""
 
+from copy import deepcopy
+
 KEY = "economic_ledger"
 CURRENCY = "credit"
+_SCALAR_TYPES = (str, int, bool, float, type(None))
+
+
+class _PostedRow(dict):
+    """An issued payment is read-only, but keeps existing JSON/dict readers."""
+    __slots__ = ()
+
+    def __new__(cls, row):
+        instance = super().__new__(cls)
+        dict.update(instance, row)
+        return instance
+
+    def __init__(self, row):
+        pass
+
+    def _immutable(self, *args, **kwargs):
+        raise TypeError("Issued journal postings cannot be edited in place")
+
+    __setitem__ = __delitem__ = __ior__ = _immutable
+    clear = pop = popitem = setdefault = update = _immutable
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+def posted_row(row):
+    # Preserve unusual legacy metadata and its copy semantics.
+    if type(row) is _PostedRow:
+        return row
+    if type(row) is dict and all(type(k) is str and type(v) in _SCALAR_TYPES for k, v in row.items()):
+        return _PostedRow(row)
+    return row
+
+
+def checkpoint_memo(journal):
+    """Isolate the index and mutable legacy rows, not every historical scalar."""
+    entries = journal.get("entries")
+    if type(entries) is not dict:
+        return {}
+    detached = entries.copy()
+    memo = {id(entries): detached}
+    for key, row in entries.items():
+        if type(row) is not _PostedRow:
+            detached[key] = deepcopy(row, memo)
+    return memo
+
 
 
 def book(state):
@@ -67,7 +115,7 @@ def transfer(journal, event, payer, payee, amount, minute, purpose, reference,
         target["balance"] = entry["payee_after"]
     else:
         recipient_wallet["credits"] = entry["payee_after"]
-    entries[event] = entry
+    entries[event] = posted_row(entry)
     return dict(entry)
 
 

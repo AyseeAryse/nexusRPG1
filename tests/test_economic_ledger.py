@@ -55,5 +55,24 @@ def test_tracked_disbursement_to_legacy_wallet_is_reconciled_and_idempotent():
     assert wallet["credits"] == 129 and ledger.balance(j, "operator") == 0 and ledger.reconcile(j)
     with pytest.raises(ValueError, match="different facts"):
         ledger.transfer(*args)
-    j["entries"]["shift"]["payee_after"] += 1
+    with pytest.raises(TypeError):
+        j["entries"]["shift"]["payee_after"] += 1
+    j["entries"]["shift"] = {**j["entries"]["shift"], "payee_after": 130}
     assert not ledger.reconcile(j)
+
+
+def test_checkpoint_forks_metadata_and_keeps_legacy_nested_rows_isolated():
+    from src.systems import ledger_storage
+
+    raw = {"accounts": {}, "entries": {
+        "scalar": {"id": "scalar", "reference": "contract"},
+        "legacy": {"id": "legacy", "metadata": {"labels": ["old"]}},
+    }}
+    restored = ledger_storage.unpack(raw)
+    before = deepcopy(restored, ledger.checkpoint_memo(restored))
+    assert list(before["entries"]) == list(raw["entries"])
+    assert before["entries"]["scalar"] is restored["entries"]["scalar"]
+    restored["entries"]["legacy"]["metadata"]["labels"].append("new")
+    assert before["entries"]["legacy"]["metadata"]["labels"] == ["old"]
+    restored["entries"].pop("scalar")
+    assert "scalar" in before["entries"]

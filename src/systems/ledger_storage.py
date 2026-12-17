@@ -9,6 +9,8 @@ import json
 import zlib
 from itertools import islice
 
+from src.systems.economic_ledger import posted_row
+
 PAGE = 256
 MAX_PAGE_BYTES = 2_000_000
 KEY = "packed_pages_zlib_v1"
@@ -30,7 +32,9 @@ def pack(journal):
 
 def unpack(journal):
     if KEY not in journal:
-        return journal
+        if not journal.get("entries"):
+            return journal
+        return {**journal, "entries": {k: posted_row(v) for k, v in journal["entries"].items()}}
     entries = {}
     for page in journal[KEY]:
         compressed = base64.b64decode(page, validate=True)
@@ -44,8 +48,9 @@ def unpack(journal):
         for key, entry in rows:
             if key != entry.get("id") or key in entries:
                 raise ValueError("Повтор или неверный ID операции в экономическом журнале")
-            entries[key] = entry
-    tail = journal["entries"]
-    if entries.keys() & tail.keys():
-        raise ValueError("Повтор операции в экономическом журнале")
-    return {**{k: v for k, v in journal.items() if k != KEY}, "entries": {**entries, **tail}}
+            entries[key] = posted_row(entry)
+    for key, entry in journal["entries"].items():
+        if key in entries:
+            raise ValueError("Повтор операции в экономическом журнале")
+        entries[key] = posted_row(entry)
+    return {**{k: v for k, v in journal.items() if k != KEY}, "entries": entries}
