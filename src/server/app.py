@@ -9,11 +9,12 @@ from threading import Lock
 from flask import Flask, render_template, request, jsonify, Response, g
 from src.core.engine import AIResponseError, GameEngine
 from src.world.location import merge_location, planet_arrival
+from src.systems import civic_shift, civil_role, economic_scale, public_accounts
 from src.systems.game_systems import (QuestTracker, FactionSystem, PsychologySystem,
                                       PerkSystem, LevelUpSystem, CraftingSystem,
                                       LocationEvents)
 from src import config
-from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters, market_network, solar_exchange
+from src.systems import corridor, mvp, supply, ghetto, households, lunar_filters, lunar_service_review, market_network, solar_exchange, freight_watch, restart_council, garden_docket, ceres_treasury
 from src.systems.district_factions import local_context, shop_offer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -508,8 +509,10 @@ def api_shop_sell():
     if inv_index < 0 or inv_index >= len(engine.state.inventory):
         return jsonify({"error": "Предмет не найден в инвентаре"}), 404
     item = engine.state.inventory[inv_index]
-    if item.get("id") in solar_exchange.MANAGED_ITEMS:
-        return jsonify({"error": "Распределённые кооперативные пайки не выкупают обратно."}), 400
+    if civil_role.personal_document(item):
+        return jsonify({"error": civil_role.CUSTODY_MESSAGE}), 400
+    if item.get("id") in solar_exchange.MANAGED_ITEMS or economic_scale.no_buyback(engine.state,item.get("id")):
+        return jsonify({"error": "Товары из распределительного резерва не выкупают обратно."}), 400
     # Find base price
     from src.world.simulation import BASE_SHOP_ITEMS
     base_price = 0
@@ -790,20 +793,35 @@ def api_world():
     """Get current world state — news, rumors, economy."""
     street = engine._city_view() or {}
     return jsonify({
-        "district_news": (street.get("incident") or {}).get("receipts", []),
+        "district_news": [*ghetto.public_feed(engine.state, engine._campaign_minute()), *(street.get("incident") or {}).get("receipts", [])],
         "supply_news": supply.feed(engine.state),
         "filter_news": lunar_filters.feed(engine.state),
+        "lunar_service_reviews": lunar_service_review.options(engine),
+        "lunar_service_review_notice": lunar_filters.civil_review_notice(engine.state),
         "cargo_news": market_network.feed(engine.state),
         "solar_news": solar_exchange.feed(engine.state),
         "solar_trade": solar_exchange.view(engine.state),
+        "freight_watch": freight_watch.options(engine),
+        "restart_petitions": restart_council.options(engine),
+        "garden_proposals": garden_docket.options(engine),
+        "ceres_offers": ceres_treasury.options(engine),
+        "ceres_investment": ceres_treasury.investment(engine.state),
+        "price_scale": economic_scale.view(engine.state),
+        "public_accounts_available": public_accounts.available(engine.state),
         "market": market_network.public_market(engine.state, supply.tariff(engine.state.orbit) if supply.local(engine.state) else None),
         "regional_news": households.regional_feed(engine.state),
+        "civic_shift": civic_shift.view(engine),
         "news_history": engine.state.world_sim.news_history[-5:],
         "price_modifier": engine.state.world_sim.price_modifier,
         "instability": engine.state.world_sim.instability,
         "turn_count": engine.state.world_sim.turn_count,
         "last_context": engine.state.world_context,
     })
+
+@app.get("/api/world/public-accounts")
+def api_public_accounts():
+    return jsonify(public_accounts.view(engine.state, engine._campaign_minute()))
+
 
 # ---- API: Knowledge Base ----
 @app.route("/api/kb/files")

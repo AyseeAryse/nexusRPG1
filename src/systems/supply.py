@@ -2,7 +2,7 @@
 Only the small local contractors can fail, never the parent organizations.
 """
 
-from . import corridor, market_network, ration_finance as finance, solar_exchange
+from . import economic_scale as econ, corridor, market_network, ration_finance as finance, solar_exchange
 
 # Both public panels use the canonical settlement ledger, not simulated headlines.
 BLOCK = 5
@@ -19,7 +19,7 @@ def install(engine, day):
     s = engine.state
     if "ind" not in s.citylife.get("districts", {}):
         return
-    cfg = data(engine.kb, "citylife_2387").get("orbit")
+    cfg = econ.shape(s, "tokyo", data(engine.kb, "citylife_2387").get("orbit"))
     if not cfg:
         return
     if s.orbit:
@@ -53,7 +53,9 @@ def install(engine, day):
         "start": day,
         "period": 0,
         "groups": groups,
-        "unit": max(1, resource["base_price"] * cfg["kg_per_lot"] // 1000),
+        "unit": cfg.get("unit", max(1, resource["base_price"] * cfg["kg_per_lot"] // 1000)),
+        "margin": cfg.get("tender_margin",8),
+        "retail": {k:cfg[k] for k in ("pack_price","packs_per_lot") if k in cfg},
         "item": cfg["item"],
         "stock": 12,
         "import_day": travel,
@@ -106,21 +108,26 @@ def tariff(o):
 
 
 def ration_price(o, base_price):
-    return max(1, base_price * tariff(o) // 100)
+    return max(1, o.get("retail", {}).get("pack_price",base_price) * tariff(o) // 100)
 
 
 def offers(s, items, base_prices):
     if not local(s):
         return items
     o = s.orbit
+    retail = o.get("retail",{})
+    available = econ.retail_count(o["stock"], retail.get("loose",0), econ.size(retail))
     for i in items:
         if i["id"] == o["item"]:
-            if not o["stock"]:
+            if not available:
                 return [it for it in items if it["id"] != o["item"]]
             # This managed market follows settled stock, not global per-turn
             # random headline inflation. Reputation can still change a quote.
             i["price"] = ration_price(o, base_prices[i["id"]])
-            i["stock"] = o["stock"]
+            i["stock"] = available
+            if retail:
+                i["base_price"] = retail["pack_price"]
+                i["stats"] = "Один индивидуальный паёк на трое суток"
     return items
 
 
@@ -129,16 +136,21 @@ def sale(s, item, minute):
     if local(s) and item["id"] == s.orbit["item"]:
         o = s.orbit
         tracked = finance.active(s)
+        retail = o.get("retail", {})
+        seq = f"pack:{retail.get('sold_packs',0) + 1}" if retail else o["sold"] + 1
         if tracked:
-            finance.receipt(s, "retail", o["sold"] + 1, "hero:wallet", finance.KITCHEN,
+            finance.receipt(s, "retail", seq, "hero:wallet", finance.KITCHEN,
                             item["price"], minute, "Продажа районного рациона", wallet=s.character)
-        o["stock"] -= 1
-        o["sold"] += 1
+        o["stock"], loose, opened = econ.open_and_sell(o["stock"],retail.get("loose",0),econ.size(retail))
+        o["sold"] += int(opened)
+        if retail:
+            retail["loose"] = loose
+            retail["sold_packs"] = retail.get("sold_packs",0) + 1
         o["revision"] += 1
         remember(
             s,
             "purchase",
-            f"Касса · куплен рацион за {item['price']} ₡. Остаток после покупки — {o['stock']}.",
+            f"Касса · куплен рацион за {item['price']} ₡. Остаток индивидуальных пайков — {econ.retail_count(o['stock'],loose,econ.size(retail))}.",
         )
         return tracked
     return False
@@ -335,7 +347,7 @@ def settle(s, day, extra_shift=False):
     if o["contract"]:
         why = "нет места в грузовой смене" if dock_delayed else "участок не успел отгрузить"
         post(o, f"{carrier['name']} · перенос приёмки на следующую сверку: {why}.")
-    elif bids and (not tracked or finance.balance(s, finance.KITCHEN) >= 4 * (o["unit"] + 8)):
+    elif bids and (not tracked or finance.balance(s, finance.KITCHEN) >= 4 * (o["unit"] + o.get("margin",8))):
         _, idx = max(bids)
         g = groups[idx]
         firm = firms[g["site"]]
@@ -360,9 +372,9 @@ def settle(s, day, extra_shift=False):
         if handling_limit is not None:
             quantity = min(quantity, handling_limit)
         if tracked:
-            quantity = min(quantity, finance.balance(s, finance.KITCHEN) // (o["unit"] + 8))
+            quantity = min(quantity, finance.balance(s, finance.KITCHEN) // (o["unit"] + o.get("margin",8)))
             finance.receipt(s, "escrow", n, finance.KITCHEN, finance.ESCROW,
-                            quantity * (o["unit"] + 8), minute, "Резерв оплаты под заказ столовой")
+                            quantity * (o["unit"] + o.get("margin",8)), minute, "Резерв оплаты под заказ столовой")
             account = finance.account_for(g)
             finance.receipt(s, "materials", n, account, finance.PRODUCER,
                             quantity * o["unit"], minute, "Оплачены ингредиенты и упаковка")
@@ -377,7 +389,7 @@ def settle(s, day, extra_shift=False):
             "owner": idx,
             "backed": bool(o["support"]),
             "qty": quantity,
-            "payment": quantity * (o["unit"] + 8),
+            "payment": quantity * (o["unit"] + o.get("margin",8)),
             "due": o["next"], "first_due": o["next"],
         }
         if tracked:

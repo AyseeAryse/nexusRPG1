@@ -4,7 +4,7 @@ campaign id and address, never on visit order or the global random stream."""
 from random import Random
 
 from src.world.npc_registry import NPCRegistry
-from . import corridor, households, continuity, lifetimes, district_incidents
+from . import civil_role, corridor, households, continuity, lifetimes, district_incidents, local_payroll
 
 FILE = "citylife_2387.json"
 PREFIX = "Город · "
@@ -248,11 +248,16 @@ def expire(state, now):
     continuity.expire_case(state, day_at(now))
     task = state.citylife.get("task")
     if task and now >= task["deadline"]:
+        reservation = task.get(local_payroll.ASSIGNMENT)
+        if reservation:
+            local_payroll.refund_assignment(state, reservation)
         npc = state.npc_registry.npcs[task["name"]]
         households.register_job(state, npc, False)
         continuity.missed(state, npc, day_at(task["deadline"]))
         npc["trust"] = max(0, npc["trust"] - 1)
         notice = f"{npc['name']} · {npc['miss']}"
+        if reservation:
+            notice += " Бронь оплаты возвращена подрядчику."
         state.citylife.update(task=None, notice=notice)
         state.npc_registry.record_encounter(
             npc["name"],
@@ -271,6 +276,16 @@ def benefits(char, rows, skill):
             tags.append(row["name"])
     rank = min(5, max(0, char.get("skills", {}).get(skill, 0)))
     return tags, rank
+
+
+def assignment_quote(state, zone, i, site, tags, rank, team):
+    duration = (135 if team else 90) - 5 * rank - 10 * len(tags)
+    pay = (80 if team else 45) + 3 * rank + households.bonus(state, zone, i)
+    rates = state.economic_scale.get("benchmarks")
+    if rates:
+        shift = rates["technician_shift"] if site["skill"] == "engineering" else rates["district_day_wage"]
+        pay = (max(shift // 4, (shift * duration + 479) // 480)) * (2 if team else 1) + 3 * rank + households.bonus(state, zone, i)
+    return duration, pay
 
 
 def view(state, catalog, creation, now):
@@ -349,6 +364,7 @@ def view(state, catalog, creation, now):
     i, j, site, r, tags, rank = here
     if (
         task
+        and not civil_role.supervised_child(state)
         and task["dest"] == full_address(loc, r)
         and now + task["duration"] <= task["deadline"]
     ):
@@ -361,6 +377,8 @@ def view(state, catalog, creation, now):
     # Two people in each room during the day. Each worker moves at shift change.
     # At night only one rotating duty worker remains in each building.
     present = []
+    employer = local_payroll.employer(state, zone["key"], i)
+    blocked_quote = False
     for slot in range(4):
         if phase == 2 and slot != (day + i) % 4:
             continue
@@ -392,15 +410,24 @@ def view(state, catalog, creation, now):
                 name,
             )
         elif (
-            not npc.get("grudge")
+            not civil_role.supervised_child(state)
+            and not npc.get("grudge")
             and not task
             and npc["given"] != day
             and memory.get("paid") != day
         ):
             target = site["rooms"][1 - j]
-            button(f"Взять подработку · {name} · {target['job']}", "take", 5, name)
+            _, pay = assignment_quote(state, zone, i, site, tags, rank, False)
+            if local_payroll.can_pay(state, employer, pay):
+                button(f"Взять подработку · {name} · {target['job']}", "take", 5, name)
+            else:
+                blocked_quote = True
             if npc["trust"] >= npc["threshold"] and (rank >= 2 or tags):
-                button(f"Вместе со сменой · {name} · {target['job']}", "team", 10, name)
+                _, pay = assignment_quote(state, zone, i, site, tags, rank, True)
+                if local_payroll.can_pay(state, employer, pay):
+                    button(f"Вместе со сменой · {name} · {target['job']}", "team", 10, name)
+    if blocked_quote:
+        result["look"] += " Подрядчик пока не финансирует новый разовый наряд."
     result["life"] = continuity.scene(
         state, zone, here, present, rows, now, day, PREFIX
     )
@@ -432,9 +459,10 @@ def act(state, catalog, creation, now, text, add_xp):
                 profile(state.character, creation),
                 option,
                 add_xp,
+                minute=now,
             )
     a = next((b for b in current["actions"] if b["label"] == text), None)
-    if not a:
+    if not a or (civil_role.supervised_child(state) and a["op"] in ("take", "team", "finish")):
         return None
     zone = catalog[tuple(loc[f] for f in GEO)]
     if a["op"] in ("support", "visit", "leave", "help", "fund", "introduce", "skip"):
@@ -453,7 +481,11 @@ def act(state, catalog, creation, now, text, add_xp):
         npc = reg.npcs[name]
         task = memory["task"]
         pay = task["pay"]
-        state.character["credits"] += pay
+        reservation = task.get(local_payroll.ASSIGNMENT)
+        if reservation:
+            memory[local_payroll.COMPLETED] = reservation
+        else:
+            state.character["credits"] += pay
         if (
             state.corridor
             and state.corridor.get("season")
@@ -462,7 +494,7 @@ def act(state, catalog, creation, now, text, add_xp):
             state.corridor["season"]["income"] += pay
         npc["trust"] = min(5, npc["trust"] + 1)
         npc["completed"] += 1
-        households.register_job(state, npc, True)
+        households.register_job(state, npc, True, legacy_fee=not reservation)
         msg = f"{name} · «{task['job']}» — принято. +{pay} ₡. Совместных дел — {npc['completed']}."
         memory.update(task=None, paid=day)
         # Personal introductions cross the street. Do not register a stranger as met.
@@ -509,18 +541,26 @@ def act(state, catalog, creation, now, text, add_xp):
                 state.character, profile(state.character, creation), site["skill"]
             )
             team = a["op"] == "team"
-            duration = (135 if team else 90) - 5 * rank - 10 * len(tags)
-            pay = (80 if team else 45) + 3 * rank + households.bonus(state, zone, i)
+            duration, pay = assignment_quote(state, zone, i, site, tags, rank, team)
+            deadline = (day + 2) * 1440 + 480
+            employer = local_payroll.employer(state, zone["key"], i)
+            if employer:
+                reservation = local_payroll.reserve_assignment(state, employer, pay, now, deadline)
+                if not reservation:
+                    return None
             memory["task"] = dict(
                 name=name,
                 dest=full_address(loc, target),
-                deadline=(day + 2) * 1440 + 480,
+                deadline=deadline,
                 job=target["job"],
                 duration=duration,
                 pay=pay,
             )
             npc["given"] = day
             msg = f"{name} · {target['job']}. В соседней комнате «{target['name']}». Работа займёт {duration} мин, оплата {pay} ₡."
+            if employer:
+                memory["task"][local_payroll.ASSIGNMENT] = reservation
+                msg += " Оплата зарезервирована подрядчиком."
     memory["notice"] = msg
     reg.record_encounter(
         name,

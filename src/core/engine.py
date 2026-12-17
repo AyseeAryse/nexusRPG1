@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 import math
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import datetime
 from tempfile import NamedTemporaryFile
 from typing import Dict, List, Optional, Any, Tuple
@@ -26,8 +26,8 @@ from src.systems import (QuestTracker, FactionSystem, PsychologySystem,
                           PerkSystem, LevelUpSystem, CraftingSystem,
                           LocationEvents)
 from src.world.procedural import ProceduralQuestGenerator, WorldTicker, ConsequenceTracker
-from src.systems import mineral_market
-from src.systems import district_incidents, lunar_filters, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
+from src.systems import ceres_treasury, civic_shift, economic_ledger, economic_scale, mineral_market, public_accounts
+from src.systems import local_payroll, district_incidents, lunar_filters, lunar_service_review, freight_watch, restart_council, garden_docket, opening_flight, supply_scene, heir_freight, polar_procurement, market_network, household_charges, ledger_storage, solar_exchange
 from src.world import calendar_sim
 from src.systems.subsystems import HackingSystem, InvestigationSystem, CompanionSystem, ShipSystem, PropertySystem
 from src.systems import critical_shipment, corridor, season, neighborhood, citylife, households, continuity, engineer_job, supply, orbit, mvp, ghetto, academic
@@ -155,6 +155,7 @@ class GameState:
         self.corridor: Optional[Dict] = None
         self.citylife = {}
         self.economic_ledger = {}
+        self.economic_scale = {}
         self.solar_exchange = {}
         self.orbit = {}
         self.ghetto: Optional[Dict] = None
@@ -183,6 +184,7 @@ class GameState:
             "corridor": self.corridor,
             "citylife": self.citylife,
             "economic_ledger": self.economic_ledger,
+            "economic_scale": self.economic_scale,
             "solar_exchange": self.solar_exchange,
             "orbit": self.orbit,
             "ghetto": self.ghetto,
@@ -205,6 +207,7 @@ class GameState:
         s.citylife = dict(s.citylife)
         old_book = s.citylife.pop("economic_ledger", {})
         s.economic_ledger = ledger_storage.unpack(data.get("economic_ledger", old_book))
+        s.economic_scale = data.get("economic_scale") or {}
         old_exchange = s.citylife.pop(solar_exchange.KEY, {})
         s.solar_exchange = data.get(solar_exchange.KEY, old_exchange)
         # Older saves had planet/city/district only. Keep their city, district
@@ -225,7 +228,8 @@ class GameEngine:
     # Runtime campaign fields are checkpointed together, including subsystem state and cooldowns.
     _TURN_READ_ONLY_FIELDS = {"kb", "ai", "dice", "galaxy_map", "streets", "_creation_data"}
 
-    def __init__(self, data_dir=None, saves_dir=None, db_dir=None):
+    def __init__(self, data_dir=None, saves_dir=None, db_dir=None, economy_profile=True):
+        self.economy_profile = economy_profile
         self.data_dir = data_dir or config.GAME_DATA_DIR
         self.saves_dir = saves_dir or config.SAVES_DIR
         self.db_dir = db_dir or config.DATABASE_DIR
@@ -485,7 +489,9 @@ class GameEngine:
     # ========== GAME ACTIONS ==========
 
     def capture_turn(self):
-        return deepcopy({key: value for key, value in vars(self).items() if key not in self._TURN_READ_ONLY_FIELDS})
+        fields = {key: value for key, value in vars(self).items() if key not in self._TURN_READ_ONLY_FIELDS}
+        journal = getattr(fields.get("state"), "economic_ledger", {})
+        return deepcopy(fields, economic_ledger.checkpoint_memo(journal))
 
     def restore_turn(self, checkpoint):
         for key in vars(self).keys() - self._TURN_READ_ONLY_FIELDS:
@@ -569,6 +575,29 @@ class GameEngine:
         if opening is not None:
             return {"immediate": opening}
 
+        civil_review = lunar_service_review.route(self, action.strip())
+        if civil_review is not None:
+            return {"immediate": civil_review}
+
+        cargo_duty = freight_watch.route(self, action.strip())
+        if cargo_duty is not None:
+            return {"immediate": cargo_duty}
+
+        petition = restart_council.route(self, action.strip())
+        if petition is not None:
+            return {"immediate":petition}
+        docket = garden_docket.route(self, action.strip())
+        if docket is not None:
+            return {"immediate": docket}
+        cofund = ceres_treasury.route(self, action.strip())
+        if cofund is not None:
+            return {"immediate": cofund}
+        shift = civic_shift.route(self, action.strip())
+        if shift is not None:
+            return {"immediate": shift}
+        budget_read = public_accounts.route(self, action.strip())
+        if budget_read is not None:
+            return {"immediate": budget_read}
         board_mode = supply_scene.mode(action)
         if board_mode and self.state.phase == "playing" and not self.combat_engine.in_combat:
             # The GM may choose tone, but both normal/streamed UI paths print
@@ -598,8 +627,11 @@ class GameEngine:
             action = option["title"]
             result = district_incidents.apply(
                 self.state, zone, area, option, continuity.record,
-                citylife.day_at(self._campaign_minute()),
+                citylife.day_at(self._campaign_minute()), minute=self._campaign_minute(),
             )
+            if result is None:
+                return {"immediate": {"error": "Смета изменилась; проверь текущие условия.",
+                                      "game_state": self._get_client_state()}}
             self.state.conversation_history.append({"role":"user", "content":action})
             return {"immediate": self._finish_timed_action(action, *result)}
 
@@ -618,6 +650,13 @@ class GameEngine:
                                       "game_state": self._get_client_state()}}
             self.state.conversation_history.append({"role": "user", "content": action.strip().rsplit(" [", 1)[0]})
             return {"immediate": self._finish_timed_action(action.strip(), *result)}
+
+        if (action.strip().casefold() == academic.SCENE_ACTION.casefold()
+                and self.state.phase == "playing" and not self.combat_engine.in_combat):
+            current = academic.view(self.state, self._campaign_minute())
+            if current:
+                return {"immediate": {"narrative": academic.scene(self.ai, current),
+                                      "game_state": self._get_client_state()}}
 
         if action.strip().startswith(academic.PREFIX):
             result = None
@@ -647,7 +686,13 @@ class GameEngine:
             if self.state.corridor:
                 self.state.corridor["revision"] += 1
             self.state.conversation_history.append({"role": "user", "content": action.strip()})
-            return {"immediate": self._finish_timed_action(action.strip(), *result)}
+            settled = self._finish_timed_action(action.strip(), *result)
+            minute = self._campaign_minute()
+            paid_shift = local_payroll.settle(self.state, minute)
+            paid_assignment = local_payroll.settle_assignment(self.state, minute)
+            if paid_shift or paid_assignment:
+                settled["game_state"] = self._get_client_state()
+            return {"immediate": settled}
 
         if self.state.corridor:
             data = self.kb.get_file(corridor.FILE)
@@ -1017,14 +1062,12 @@ class GameEngine:
             "",
         ]
 
-        if academic_case and academic_case["role"] == "trainee":
+        if academic_case and academic_case["role"] in ("trainee", "clerk"):
             parts.append("## Слушание: «Кому принадлежит работа?»")
             parts.append("Не выдумывай новые документы, решения комиссии, права на практику или результаты действий по делу. "
                          "Для дела действуют только кнопки и приведённые факты.")
-            parts.append(f"Осталось минут: {academic_case['minutes_left']}. "
-                         f"Улика подана: {'да' if academic_case['submitted'] else 'нет'}. "
-                         f"Допуск: {academic_case['access'] or 'слушание не завершено'}.")
-            if academic_case["evidence"]:
+            parts.append(academic.facts(academic_case))
+            if academic_case.get("evidence"):
                 parts.append("Известный герою документ: " + academic_case["evidence"])
 
         freight = heir_freight.view(self, self._campaign_minute())
@@ -1058,7 +1101,7 @@ class GameEngine:
         if self.state.ghetto and self.state.ghetto["outcome"]:
             chapter = self.state.ghetto
             parts.append("## УЖЕ СЛУЧИЛОСЬ В ИСТОРИИ ГЕРОЯ")
-            parts.append("Герою 12 лет. У него нет взрослых полномочий.")
+            parts.append("Герой начал историю в 12 лет. Личный талон не даёт права наниматься, подписывать за район или сбывать документы.")
             parts.extend(chapter["journal"][-4:])
             parts.append("Не отменяй эти факты задним числом. Продолжай обычную симуляцию района.")
 
@@ -1106,11 +1149,26 @@ class GameEngine:
                          "Только движок меняет состояние района, время, доступ и маршрут. "
                          "Не описывай успех действия без результата движка. Не выдавай [STATE].")
         parts.extend(orbit.prompt(self, action))
+        parts.extend(r["source"] + " · " + r["text"] for r in ghetto.public_feed(self.state, self._campaign_minute()))
         parts.extend(lunar_filters.prompt(self.state))
+        if lunar_service_review.options(self):
+            parts.append("В мастерской Лунной перемычки герой вправе подать подтверждение реальной задержки. "
+                         "Решает гражданская смена на ближайшем расчёте; заявка не является приказом, "
+                         "выдачей модуля или правом распоряжаться грузом.")
         parts.extend(solar_exchange.prompt(self.state))
+        if restart_council.options(self):
+            parts.append("Совет Белого Сада принимает петицию увеличить запас при следующем расчёте. "
+                         "Герой может только подать петицию; решение и проводки выполняет движок.")
+        options = freight_watch.options(self)
+        if options:
+            parts.append("Порт: доступна оплачиваемая сверка уже принятого груза. Это не право распоряжаться рейсом или грузом.")
+            if any(row["action"].startswith(freight_watch.PRACTICUM_PREFIX) for row in options):
+                parts.append("Практикант сверяет телеметрию под надзором. Только штатный наставник подписывает ведомость.")
+            parts.extend(row["title"] for row in options)
         cargo_news = market_network.feed(self.state)
         if cargo_news:
             parts.append("Подтверждённый грузовой бюллетень: " + cargo_news[-1]["text"])
+        parts.extend(civic_shift.note(civic_shift.view(self)))
         regional = households.regional_feed(self.state)
         if regional:
             parts.append(regional[-1]["source"] + " · подтверждено: " + regional[-1]["text"])
@@ -1353,7 +1411,8 @@ class GameEngine:
 
         elif action_type == "sell":
             sell_result = ShopMechanics.sell_item(
-                self.state.character, self.state.inventory, target
+                self.state.character, self.state.inventory, target,
+                blocked_ids=("C_RATION_3D",) if self.state.economic_scale else (),
             )
             result.update(sell_result)
 
@@ -1604,6 +1663,7 @@ class GameEngine:
         now = self._campaign_minute()
         households.advance(self.state, self.streets, now, citylife.day_at(now), citylife.expire,
                            self.kb.get_file(critical_shipment.CONTENT_FILE))
+        freight_watch.expire(self.state, self.state.solar_exchange, now)
         citylife.expire(self.state, now)
         supply.deadline(self.state, citylife.day_at(now))
         continuity.advance(self.state, citylife.day_at(now))
@@ -1682,6 +1742,8 @@ class GameEngine:
             return {"error": "Сначала создай персонажа."}
         if self.state.phase == "playing":
             return {"error": "Игра уже началась. Для новой игры создай персонажа."}
+        if self.economy_profile:
+            economic_scale.install(self.state, self.kb.get_file(economic_scale.FILE))
         if episode == ghetto.EPISODE or (episode is None and self.state.character.get("origin") == ghetto.ORIGIN_ID):
             self.state.game_time.update(hour=20, minute=45)
             intro = ghetto.start(self.state, character_name, self._campaign_minute())
@@ -1712,9 +1774,10 @@ class GameEngine:
             self._install_households()
             self.state.conversation_history.append({"role": "assistant", "content": intro})
             return {"narrative": intro, "game_state": self._get_client_state()}
-        if episode == academic.EPISODE:
+        if episode in (academic.EPISODE, academic.CLERK_EPISODE):
             now = self._campaign_minute()
-            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now)
+            intro = academic.start(self.state, self.streets, self.kb.get_file(citylife.FILE) or {}, now,
+                                   clerk=episode == academic.CLERK_EPISODE)
             if not intro:
                 return {"error": "Данные учебной программы не установлены."}
             self.state.character["name"] = character_name
@@ -1789,7 +1852,7 @@ class GameEngine:
 
     def _install_polar_procurement(self):
         if self.state.citylife.get(lunar_filters.KEY):
-            polar_procurement.install(self.state, self.kb.get_file(polar_procurement.FILE),
+            polar_procurement.install(self.state, economic_scale.shape(self.state, "lunar", self.kb.get_file(polar_procurement.FILE)),
                                       self.kb.get_file(critical_shipment.CONTENT_FILE), self._campaign_minute())
 
     def _install_households(self):
@@ -1798,16 +1861,18 @@ class GameEngine:
         supply.install(self, day)
         lunar_filters.install(self, day)
         if self.state.orbit and self.state.citylife.get(lunar_filters.KEY):
-            spec = self.kb.get_file(market_network.FILE)
+            spec = economic_scale.shape(self.state, "lunar", self.kb.get_file(market_network.FILE))
             atlas = self.kb.get_file(corridor.FILE) or {}
             site = atlas.get("rooms", {}).get(spec["terminal_site"]) if spec else None
             market_network.install(self.state, spec, site, day)
             if self.state.citylife.get(market_network.KEY):
                 household_charges.install(self.state)
-                solar_exchange.install(self.state, self.kb.get_file(solar_exchange.FILE),
+                solar_exchange.install(self.state, economic_scale.shape(self.state, "solar", self.kb.get_file(solar_exchange.FILE)),
                                        supply.data(self.kb, "TRADE_ROUTES_MASTER"), self.streets, day)
                 mineral_market.install(self.state.solar_exchange, self.state,
-                                       self.kb.get_file(mineral_market.FILE), day)
+                                       economic_scale.shape(self.state, "mineral", self.kb.get_file(mineral_market.FILE)), day)
+                ceres_treasury.install(self.state.solar_exchange, self.state,
+                                       economic_scale.shape(self.state, "treasury", self.kb.get_file(ceres_treasury.FILE)), day)
 
     def _city_view(self):
         if self.state.phase != "playing" or ghetto.active(self.state) or self.critical_shipment_active():
@@ -2103,15 +2168,29 @@ class GameEngine:
             return {"error": "Недопустимое имя сохранения"}
         if not os.path.exists(filepath):
             return {"error": f"Сохранение '{slot_name}' не найдено"}
-        with open(filepath, "r", encoding="utf-8") as f:
-            save_data = json.load(f)
+        if not os.path.isfile(filepath):
+            return {"error": "Сохранение не загружено: файл недоступен. Текущая кампания не изменена."}
         try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                save_data = json.load(f)
             restored_state = GameState.from_dict(save_data["state"])
-        except (ValueError, TypeError, KeyError, zlib.error):
-            return {"error": "Сохранение не загружено: повреждён журнал или данные кампании."}
+            # Build all mutable campaign state separately. The current campaign,
+            # map, journal and subsystems remain installed until the new state
+            # can produce a client view. Larger journals are not copied again.
+            candidate = copy(self)
+            result = candidate._restore_save_payload(save_data, restored_state)
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, zlib.error):
+            return {"error": "Сохранение не загружено: повреждён журнал или данные кампании. Текущая кампания не изменена."}
+        except OSError:
+            return {"error": "Сохранение не загружено: файл недоступен. Текущая кампания не изменена."}
+        self.__dict__ = candidate.__dict__
+        return result
+
+    def _restore_save_payload(self, save_data, restored_state):
         self._reset_campaign()
         self.state = restored_state
         heir_freight.restore_books(self.state)
+        ceres_treasury.preserve_saved_authority(self.state)
         self._profile_labels()
         if self.state.corridor:
             self._install_neighborhood(self.kb.get_file(corridor.FILE))
@@ -2180,7 +2259,15 @@ class GameEngine:
                         "game_time": d.get("game_time", {}),
                     })
                 except (json.JSONDecodeError, KeyError, IOError): pass
-        return saves
+
+        def saved_at(row):
+            try:
+                return datetime.fromisoformat(row["save_time"]).timestamp()
+            except (ValueError, TypeError, OverflowError, OSError):
+                return -float("inf")
+
+        # File names contain a random campaign ID before their timestamp.
+        return sorted(saves, key=saved_at, reverse=True)
 
     def delete_save(self, slot_name: str) -> Dict:
         fp = self._save_path(slot_name)

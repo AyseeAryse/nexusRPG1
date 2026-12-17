@@ -5,7 +5,7 @@ separate projections. No unrevealed family data goes into the GM context.
 """
 
 from random import Random
-from . import district_incidents, household_charges, lifetimes, lunar_filters, market_network, ration_finance, solar_exchange, supply
+from . import district_incidents, household_charges, lifetimes, lunar_filters, market_network, ration_finance, regional_work, solar_exchange, supply
 
 DAY = 1440
 BLOCK = 5
@@ -57,6 +57,7 @@ def install(state, catalog, day):
             influence=[0, 0, 0],
         )
     state.citylife.update(districts=districts, epoch=day, blocks=0)
+    regional_work.install(state, catalog)
 
 
 def district(state, zone):
@@ -80,14 +81,14 @@ def accounts(state, zone, n):
     return district(state, zone)["homes"][n]
 
 
-def register_job(state, npc, completed):
+def register_job(state, npc, completed, *, legacy_fee=True):
     if "resident" not in npc or "districts" not in state.citylife:
         return
     key, site, slot = npc["resident"].rsplit("-", 2)
     area = state.citylife["districts"][key]
     firm = area["firms"][int(site)]
     firm["jobs" if completed else "lost"] += 1
-    if completed:
+    if completed and legacy_fee:
         h = area["homes"][household_number(int(site), int(slot))]
         h["cash"] += 35
 
@@ -102,7 +103,7 @@ def bonus(state, zone, i):
     return (
         local
         + supply.extra(state, zone, i)
-        + (15 if region.get("target") == zone["key"] else 0)
+        + (15 if region.get("target") == zone["key"] and not regional_work.enabled(state, zone["planet"]) else 0)
     )
 
 
@@ -128,17 +129,23 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
     area["measure"] = winner
     area["influence"][winner] += 1
     area["backed"] = None
-    for f in firms:
+    extra_work = []
+    for i, f in enumerate(firms):
         demand = rng.randrange(11)
         load = f["queue"] + demand + 2 * f["lost"]
-        filled = min(load, 5 + (winner == 1) * 2)
+        base = min(load, 5 + (winner == 1) * 2)
+        contracted = min(load - base, regional_work.extra(finance_state, zone, i, block))
+        extra_work.append(contracted)
+        filled = base + contracted
         f.update(
             queue=min(14, max(0, load - filled - 2 * f["jobs"])),
             closed=filled,
-            wage=61 + filled * 8 + min(12, 3 * f["jobs"]),
+            wage=(finance_state.economic_scale.get("benchmarks", {}).get("district_day_wage",61)
+                  if finance_state else 61) + base * 8 + min(12, 3 * f["jobs"]),
             jobs=0,
             lost=0,
         )
+    work_pay = regional_work.close(finance_state, zone, area, block, stamp, extra_work)
     tracked_food = finance_state and zone["key"] == "ind" and ration_finance.active(finance_state)
     commerce = market_network.active(finance_state, stamp) if finance_state and stamp is not None else None
     polar_users = finance_state.citylife.get(lunar_filters.KEY, {}).get("users", ()) if commerce else ()
@@ -217,7 +224,7 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
             h["cash"] = headroom
         else:
             h["cash"] += income - expenses
-        h["earnings"], h["expenses"] = income, expenses
+        h["earnings"], h["expenses"] = income + work_pay.get(n, 0), expenses
         if extra:
             h["outlook"] = "Взяли подмену на выходных. На общий ужин снова не успели."
         elif savings:
@@ -296,6 +303,7 @@ def settle(area, zone, block, decision=None, finance_state=None, stamp=None):
 
 def regional_orders(state, catalog, block):
     """Pool five-day district votes into a public priority for each region."""
+    day = state.citylife["epoch"] + block * BLOCK
     groups = {}
     for geo, zone in catalog.items():
         area = district(state, zone)
@@ -312,7 +320,25 @@ def regional_orders(state, catalog, block):
         emergency = worst >= 32
         funded = emergency or (winner == 1 and worst >= 12)
         note = f"Сводка · {planet} · {BODIES[winner]} ({votes[winner]} из {len(areas)} районов). "
-        if funded:
+        managed = regional_work.enabled(state, planet)
+        reporting = {}
+        if managed:
+            slots = regional_work.award(state, planet, key, state.citylife["districts"][key], block, day) if funded else 0
+            result = regional_work.summary(state, planet, block)
+            if result["used"] or result["released"]:
+                note += (f"Закрыто дополнительных смен: {result['used']}, оплата {result['paid']} ₡; "
+                         f"не использовано смен: {result['released']}. ")
+            if result.get("contractor_shifts"):
+                note += "Одну из этих смен закрыл зарегистрированный подрядчик. "
+            if slots:
+                note += f"{title}: резерв под дополнительные смены на пять суток: {slots}."
+            elif funded:
+                note += f"{title}: очередь остаётся, средств на дополнительную смену нет."
+            else:
+                note += "На следующие пять суток дополнительных заказов нет."
+            funded = bool(slots)
+            reporting = dict(ordered_shifts=slots, **result)
+        elif funded:
             note += (
                 "Срочная разгрузка" if emergency else "Заказ мастерских"
             ) + f" · {title}. К сменам и новым поручениям +15 ₡ на пять суток."
@@ -320,7 +346,8 @@ def regional_orders(state, catalog, block):
             note += "До следующего расчёта доплат за очередь нет."
         public = {
             "id": f"regional:{planet}:{block}", "block": block, "source": f"Региональный бюллетень · {planet}",
-            "text": note, "district": title if funded else None, "bonus": 15 if funded else 0,
+            "text": note, "district": title if funded else None, "bonus": 15 if funded and not managed else 0,
+            **reporting,
             "votes": votes[winner], "total_votes": len(areas),
         }
         history = regions.get(planet, {}).get("reports", [])
@@ -396,6 +423,12 @@ def advance(state, catalog, now, day, expire, shipment_content=None):
                 # Record only an incident the player encountered; the world's
                 # public board remains correct for all other districts.
                 from . import continuity
+                if old.get("subject") == "filters" and old.get("audit"):
+                    from . import charter_budget
+                    sums = charter_budget.public_sponsors(state)
+                    if sums is not None:
+                        receipt += (f" Ответ на запрос: получено {sums['paid']} из {sums['assessed']} ₡ "
+                                    f"целевых взносов; просрочка {sums['arrears']} ₡.")
                 if old.get("subject") == "filters" and old.get("choice") and filter_ledger and filter_ledger["reports"]:
                     latest = filter_ledger["reports"][-1]
                     if latest["block"] == block:

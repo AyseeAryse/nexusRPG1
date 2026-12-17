@@ -72,7 +72,21 @@ def test_dual_routes_timeout_and_morning_persist(game,route,places,room,tie):
     assert reload(game)["ghetto"]==state["ghetto"]
     if route=="neighbors":
         assert "desk" in game[1].get("/api/map/location").get_json()["district_graph"]["routes"]
-    game[2].generate.assert_not_called()
+    api, client, model, _ = game
+    def notices():
+        return [n for n in client.get("/api/world").get_json()["district_news"] if n.get("id") == "ghetto:shelter:opening"]
+    assert not notices()  # Finishing an internal branch isn't publication yet.
+    take(game, state, "handoff")
+    row, = notices()
+    assert row["text"].endswith(f"Мест по итогам ночного решения: {places}.")
+    assert not any(name in row["text"] for name in ("Хару", "Рин", "Кэн", "отец", "Аки"))
+    assert row["text"] in api.engine._build_system_prompt("Читаю районную доску")
+    reload(game)
+    assert notices() == [row]
+    assert client.post("/api/map/move", json={"district": "Восточная гавань"}).get_json()["success"]
+    assert not notices()
+    assert row["text"] not in api.engine._build_system_prompt("Смотрю на доску в гавани")
+    model.generate.assert_not_called()
 
 
 def test_deadline_wins_during_movement_and_gates_legacy(game):
@@ -140,3 +154,69 @@ def test_walk_away_keeps_clock_and_autonomous_outcome_on_neighborhood_sim(game):
     assert game[0].engine.state.ghetto["stage"]=="handoff"
     assert reload(game)["ghetto_history"]==state["ghetto_history"]
     assert not any(i.get("id")=="ghetto_timeout" for i in game[1].get("/api/inventory").get_json())
+    api, client, _, _ = game
+    def notice():
+        return next((r for r in client.get("/api/world").get_json()["district_news"]
+                     if r.get("id") == "ghetto:shelter:opening"), None)
+    assert "не текущая доступность" in notice()["text"]
+    row = notice()
+    close = api.engine.state.ghetto["settled_minute"] + 5 * 1440
+    api.engine._advance_time(close - api.engine._campaign_minute() - 1)
+    assert notice() == row
+    api.engine._advance_time(1)
+    assert notice() is None
+    assert row["text"] not in api.engine._build_system_prompt("Можно ли там ночевать сегодня?")
+    reload(game)
+    assert notice() is None
+
+
+def test_documents_do_not_become_money_after_handoff_in_either_trade_path(game, monkeypatch):
+    from src.systems import economic_scale as scale, economy_audit
+    api, client, model, paths = game
+    monkeypatch.setenv(scale.PROFILE_ENV, scale.LIVING_PROFILE)
+    api.engine = type(api.engine)(**{**paths, "economy_profile": True})
+    state = take(game, begin(game), "wait")
+    state = take(game, state, "handoff")
+    assert client.get("/api/world").get_json()["price_scale"]["preset"]["id"] == scale.LIVING_PROFILE
+    before = client.get("/api/inventory").get_json()
+    assert len(before) == 2
+    for i, item in enumerate(before):
+        res = client.post("/api/shop/sell", json={"index": i})
+        assert res.status_code == 400 and "документы" in res.get_json()["error"]
+        rejected = api.engine._handle_mechanical_action({"type": "sell", "target": item["name"][:8]})
+        assert "документы" in rejected["error"]
+    assert client.get("/api/inventory").get_json() == before
+    assert reload(game)["character"]["credits"] == 0
+    assert not api.engine.state.citylife.get("career")
+    assert economy_audit.inspect(api.engine.state)["balanced"]
+    model.generate.assert_not_called()
+
+
+def test_child_keeps_contacts_and_witness_role_but_not_the_adult_work_buttons(game):
+    from src.systems import citylife
+    from tests.test_solar_exchange import local
+
+    api, client, _, _ = game
+    take(game, begin(game), "handoff")
+    e = api.engine
+    e._advance_time(12 * 60)
+    local(e, "ind")
+    view = client.get("/api/state").get_json()["citylife"]
+    talk = next(a for a in view["actions"] if a["op"] == "talk")
+    play(game, talk["label"], False)
+    view = client.get("/api/state").get_json()["citylife"]
+    assert not any(a["op"] in ("take", "team", "finish") for a in view["actions"])
+    assert not any(a["op"] in ("hire", "shift") for a in view["life"]["actions"])
+    assert any("оформляет взрослый" in s for s in view["life"]["advice"])
+    # Obtain the otherwise valid ticket in an adult-role control from the
+    # same pre-action state, then confirm both real endpoints refuse the stale offer.
+    e.state.character["age"] = 18
+    adult = client.get("/api/state").get_json()["citylife"]
+    ticket = next(a["label"] for a in adult["actions"] if a["op"] == "take")
+    assert ticket.startswith(citylife.PREFIX)
+    e.state.character["age"] = 12
+    minute = e._campaign_minute()
+    for path in ("/api/action", "/api/action/stream"):
+        assert "error" in client.post(path, json={"action": ticket}).get_json()
+        assert e._campaign_minute() == minute and not e.state.citylife.get("task")
+    assert e.state.character["credits"] == 0

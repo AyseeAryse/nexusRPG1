@@ -2,6 +2,8 @@
 
 from hashlib import blake2b
 
+from . import civil_role
+
 PREFIX = "Районная сводка · "
 RECOGNIZE = {
     "прочитать районную доску": "read",
@@ -11,6 +13,7 @@ RECOGNIZE = {
     "помочь разобрать очередь": "work",
     "поддержать дополнительную смену": "support",
     "подать обращение за дополнительную смену": "support",
+    "запросить проверку взносов": "audit",
     "помочь с очередью": "help",
     "хочу помочь с очередью": "help",
 }
@@ -80,10 +83,10 @@ def view(state, zone, area, here, present, now, bonus):
             else " Участок готовит продуктовую поставку; при такой очереди срок под угрозой."
         )
 
-    def option(kind, text, mins):
+    def option(kind, text, mins, *, token=None, **extra):
         if mins < notice["remaining"]:
             out["actions"].append(dict(kind=kind, title=text, minutes=mins,
-                                      label=PREFIX+committed["id"]+" · "+kind))
+                                      label=PREFIX+committed["id"]+" · "+(token or kind), **extra))
 
     if not committed.get("read"):
         option("read", "Прочитать районную доску", 5)
@@ -105,7 +108,8 @@ def view(state, zone, area, here, present, now, bonus):
     # Background/training/profession contribute to these same established skill
     # checks, but neither a title nor a skill creates a work-site invitation.
     time_left_in_shift = 480 - (now - 480) % 480
-    if local_staff and supervisor and time_left_in_shift >= 55 and (
+    adult = not civil_role.supervised_child(state)
+    if adult and local_staff and supervisor and time_left_in_shift >= 55 and (
         on_staff or here[5] >= 2 or (here[4] and here[5] >= 1)
     ):
         option("work", "Разобрать часть очереди вместе со сменой", 55)
@@ -114,9 +118,24 @@ def view(state, zone, area, here, present, now, bonus):
     from . import households
     connections = any(households.invited(state, zone))
     mem = state.citylife
+    if committed.get("subject") == "filters":
+        from . import charter_budget, polar_procurement, solar_exchange
+        summary = charter_budget.public_sponsors(state)
+        if summary is not None and summary["arrears"]:
+            notice["public"] += f" Просрочка целевых взносов: {summary['arrears']} ₡."
+            if connections and not committed.get("audit"):
+                option("audit", "Запросить публичную сверку взносов", 20)
+        quote = polar_procurement.voluntary_quote(state)
+        if quote and solar_exchange.repair_capacity(state, 1):
+            notice["public"] += " Сейчас в смете не хватает средств даже на один плановый ремонт."
+            if adult and connections and state.character["credits"] >= quote:
+                # Bind the action to the amount displayed. A changed balance
+                # produces a different label and rejects an outdated click.
+                option("fund", f"Внести {quote} ₡ на ремонт без привилегий", 20,
+                       token=f"fund:{quote}", quote=quote)
     if connections and area["backed"] is None and mem.get("petition") != mem["blocks"]:
         option("support", "Поддержать дополнительную смену", 30)
-    if not any(o["kind"] in ("work","support") for o in out["actions"]):
+    if not any(o["kind"] != "read" for o in out["actions"]):
         out["hint"] = ("Для работы нужны подходящий навык и знакомый дежурный на месте. "
                        "Для обращения нужна связь с жильцом района. Можно дождаться решения без тебя.")
     return out
@@ -130,14 +149,29 @@ def matching(projected, text):
     return next((o for o in options if o["kind"] == kind), None)
 
 
-def apply(state, zone, area, option, diary, day):
+def apply(state, zone, area, option, diary, day, *, minute=None):
     record = area["pressure_incident"]
     firm = area["firms"][record["site"]]
     name = zone["sites"][record["site"]]["name"]
     kind = option["kind"]
+    if kind in ("work", "fund") and civil_role.supervised_child(state):
+        return None
     if kind == "read":
         record["read"] = True
         text = f"На районной доске: «{name}», открыто заявок {firm['queue']}. Итог после расчёта."
+    elif kind == "audit":
+        record["audit"] = True
+        text = ("Запрос к администрации принят. После общей сверки в журнале будет ответ: "
+                "сколько действительно поступило и что осталось в просрочке.")
+    elif kind == "fund":
+        from . import polar_procurement
+        quote = option["quote"]
+        if minute is None or not polar_procurement.accept_voluntary_funds(state, record["id"], quote, minute):
+            return None
+        record["choice"] = "fund"
+        text = (f"{quote} ₡ зачислены в смету планового обслуживания. "
+                "Взнос не даёт права назначать смену, менять очередь или распоряжаться чужими бюджетами. "
+                "Ремонт засчитают после работы и при наличии деталей.")
     elif kind == "work":
         # Identical input to an ordinary completed workshop job. Settlement
         # consumes it once; no independent balance, payout or surprise stock.
@@ -180,8 +214,9 @@ def after_settlement(state, zone, area, old, before, previous_bonus, block, bonu
         previous_bonus, bonus(state, zone, i), int(area["measure"] == 1),
     ]
     area["pressure_receipts"] = (area.get("pressure_receipts", []) + [new])[-2:]
-    if old.get("read") or old.get("choice"):
-        involvement = {"work":"Ты помог смене делом.", "support":"Ты подал обращение."}.get(
+    if old.get("read") or old.get("choice") or old.get("audit"):
+        involvement = {"work":"Ты помог смене делом.", "support":"Ты подал обращение.",
+                       "fund":"Твой взнос зачислен в целевую смету."}.get(
             old.get("choice"), "Ты не вмешался.")
         return receipt_view(zone, new)["text"] + " " + involvement
     return None

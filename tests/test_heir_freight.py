@@ -57,6 +57,7 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
             assert mode == "regular" and heir_freight.PAYMENT not in journal["entries"]
         assert v["order"]["source"] == mode
         assert (v["units"], v["arrival_days"]) == (qty, day)
+        assert v["reserve_receipt"] is None and v["reserve_status"] == "pending"
         assert (personal-v["personal_cash"], company-v["company_cash"]) == debits
         assert "error" in client.post("/api/action", json={"action": old}).get_json()
         assert client.post("/api/save", json={"slot_name": "booked"}).get_json()["success"]
@@ -65,7 +66,18 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
         assert state(game)["heir_freight"] == v
         assert api.engine.state.economic_ledger == journal
         start_day = api.engine.state.citylife[lunar_filters.KEY]["opened_day"]
-        api.engine._advance_time(10 * 1440)
+        if mode == "regular":
+            api.engine._advance_time(6 * 1440)
+            mid = state(game)["heir_freight"]
+            assert mid["stage"] == "arrived" and mid["reserve_receipt"] is None
+            assert "ещё не зарегистрировано" in heir_freight.facts(mid)
+            api.engine._advance_time(4 * 1440)
+        else:
+            api.engine._advance_time(10 * 1440)
+        delivered = state(game)["heir_freight"]
+        assert delivered["reserve_receipt"] == {"day": cutoff, "units": qty}
+        assert delivered["reserve_status"] == "recorded"
+        assert "Зачислено в лунный резерв" in heir_freight.facts(delivered)
         assert not client.get("/api/world").get_json()["filter_news"]
         assert client.post("/api/map/move", json={"planet": "Луна"}).get_json()["success"]
         news = client.get("/api/world").get_json()["filter_news"]
@@ -78,6 +90,12 @@ def test_fork_has_different_payer_dates_and_live_lunar_receipts(game):
         assert not any(q.get("episode") == critical_shipment.EPISODE_ID for q in api.engine.state.completed_quests)
         api.engine._advance_time(10 * 1440)
         assert api.engine.state.citylife[lunar_filters.KEY]["received"] == qty
+        assert state(game)["heir_freight"]["reserve_receipt"] == {"day": cutoff, "units": qty}
+        # Old saves mark the cargo registered without storing a separately dated entry.
+        del api.engine.state.citylife[lunar_filters.KEY]["story_receipt"]
+        legacy = state(game)["heir_freight"]
+        assert legacy["reserve_receipt"] is None and legacy["reserve_status"] == "historical"
+        assert "не подтверждена" in heir_freight.facts(legacy)
     model.generate.assert_not_called()
 
 

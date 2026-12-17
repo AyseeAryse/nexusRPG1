@@ -46,6 +46,7 @@ let gameState = null;
 let selectedPreset = null;
 let startEpisode = null;
 let isSending = false;
+let worldPanelRevision = 0;
 let creationMode = null;
 let creationData = null;
 let customChar = { origin: null, formative: null, specialization: null, attributes: {}, skills: {} };
@@ -86,7 +87,7 @@ function beginNewGame(episode = null) {
     startEpisode = episode?.startsWith('corridor/') ? episode.replace('corridor/',mode + '/') : episode;
     const roles = { home:'Житель', city:'Служащий', tech:'Техник' };
     const role = /^(?:corridor|mvp)\/(home|city|tech)$/.exec(episode || '')?.[1];
-    setText('creation-intro', episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
+    setText('creation-intro', episode === 'academic_clerk' ? 'Академический мыс · выбери прошлое секретаря' : episode === 'academic_authorship' ? 'Академический мыс · выбери прошлое стажёра' : role ? 'Нью-Токио · ' + roles[role] : episode ? 'Критическая партия · назначение в Нью-Токио' : 'Выберите способ создания персонажа');
     setText('creation-back', startEpisode?.startsWith('mvp/') ? '← К РОЛЯМ' : '← МЕНЮ');
     showScreen('char-create');
 }
@@ -818,7 +819,15 @@ async function showSaves() {
     showScreen('saves');
     const list = document.getElementById('saves-list');
     try {
-        const resp = await fetch('/api/saves');
+        let resp;
+        // A pending status/world refresh may briefly hold the engine lock.
+        // Retry only this idempotent read, never the save/load action.
+        for (let attempt = 0; attempt < 5; attempt++) {
+            resp = await fetch('/api/saves');
+            if (resp.status !== 409 || attempt === 4) break;
+            await sleep(80);
+        }
+        if (!resp.ok) throw new Error('Save catalog unavailable');
         const saves = await resp.json();
         if (saves.length === 0) { list.innerHTML = '<div class="empty-state">Нет сохранений</div>'; return; }
         list.innerHTML = '';
@@ -1034,10 +1043,14 @@ async function sendAction(text = null, display = null) {
         const current = await apiFetch('/api/state');
         if (current.phase) { gameState = current; updateGameUI(gameState); }
     } finally {
+        // The stream has been consumed; /api/world must not compete with its game lock.
+        const side = document.getElementById('side-panel');
+        const worldVisible = !side.classList.contains('hidden') && side.dataset.current === 'world';
+        if (worldVisible) await renderWorldPanel(document.getElementById('side-panel-content'), true);
         isSending = false;
         document.getElementById('btn-send').disabled = false;
-        const side = document.getElementById('side-panel');
-        if (!(gameState?.mvp || gameState?.ghetto) || side.classList.contains('hidden') || side.dataset.current !== 'map') input.focus();
+        if (side.classList.contains('hidden') || (side.dataset.current !== 'world' &&
+            (!(gameState?.mvp || gameState?.ghetto) || side.dataset.current !== 'map'))) input.focus();
     }
 }
 
@@ -1254,7 +1267,7 @@ function renderOpening(offer) {
         const button = document.createElement('button');
         button.className = 'btn btn-sm';
         button.textContent = option.title + ' · ' + option.minutes + ' мин';
-        button.onclick = () => sendAction(option.label);
+        button.onclick = () => sendAction(option.label, option.title);
         actions.appendChild(button);
     }
 }
@@ -1278,8 +1291,28 @@ function renderAcademic(caseView) {
             status = `До слушания: ${caseView.minutes_left} мин. · ${caseView.submitted ? 'Улика в деле' : 'Улика не подана'}`;
         }
     }
+    if (caseView.role === 'clerk') {
+        const packet = {pending: 'Лаборатория отвечает', delivered: 'Выписка поступила, но ещё не зарегистрирована', registered: 'Выписка зарегистрирована', missing: 'Доказательства нет'};
+        status = caseView.decision
+            ? `Решение подписал ${caseView.decision.signed_by}. Допуск стажёра: ${caseView.decision.author ? 'открыт' : 'закрыт'}.`
+            : `Секретарь · До слушания: ${caseView.minutes_left} мин. · ${packet[caseView.packet]}`;
+    }
+    if (caseView.role === 'trainee') {
+        const roster = {scheduled: 'Запись на следующую смену откроется через 10 суток после слушания.', open: caseView.practical ? 'Запись на следующую смену открыта.' : 'Для записи нужна первая практика.', registered: 'Место в следующей смене закреплено.', closed: 'Запись на следующую смену закрыта.'};
+        if (roster[caseView.roster]) status += ' ' + roster[caseView.roster];
+        if (caseView.port_practicum) {
+            const verified = caseView.port_practicum;
+            status += ` Принята портовая практика: ${verified.port}. Ведомость подписал наставник; выплачено ${verified.paid} ₡.`;
+        }
+    }
     setText('academic-status', status);
     setText('academic-document', caseView.evidence || '');
+    const look = document.createElement('button');
+    look.type = 'button';
+    look.className = 'btn btn-sm';
+    look.textContent = 'Осмотреть доску слушаний';
+    look.addEventListener('click', () => sendAction(look.textContent));
+    choices.appendChild(look);
     caseView.actions.forEach(choice => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1300,11 +1333,16 @@ function renderHeir(freight) {
     const balances = `Личные средства: ${freight.personal_cash} ₡ · Бюджет компании на рейс: ${freight.company_cash} ₡ · Мандат: ${freight.scope}.`;
     setText('heir-status', freight.order ? balances : balances + ` Бронь закрывается через ${freight.minutes_left} мин.`);
     const paidBy = {personal: 'из личных средств', company: 'из бюджета компании', regular: 'штатная приёмка без доплаты'};
-    const ship = freight.stage === 'arrived' ? 'Груз принят' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const arrived = freight.stage === 'arrived';
+    const ship = arrived ? 'Рейс прибыл' : freight.stage === 'in_transit' ? 'В пути' : 'Рейс забронирован';
+    const stock = freight.reserve_receipt;
+    const reserveNote = stock ? ` Зачислено в лунный резерв: ${stock.units} на ${stock.day}-е сутки.`
+        : !arrived ? '' : freight.reserve_status === 'pending' ? ' Зачисление в лунный резерв ещё не зарегистрировано.'
+        : ' Дата зачисления в лунный резерв не подтверждена.';
     const receipt = freight.receipt;
     const paymentNote = receipt ? ` Проводка: ${receipt.amount} ₡ → TerraLogistics. Игровая минута: ${receipt.minute}.` : '';
     setText('heir-notice', freight.order
-        ? `${ship}. Модулей: ${freight.units}. Прибытие на ${freight.arrival_days}-е сутки от начала дела. Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
+        ? `${ship}. Модулей в рейсе: ${freight.units}. ${arrived ? 'Прибытие' : 'Ожидаемое прибытие'}: ${freight.arrival_days}-е сутки от начала дела.${reserveNote} Оплата: ${paidBy[freight.order.source]}.${paymentNote}`
         : [freight.notice, freight.reserve_basis].filter(Boolean).join(' '));
     freight.actions.forEach(choice => {
         const button = document.createElement('button');
@@ -1541,6 +1579,7 @@ function togglePanel(panel, destination = null) {
     const sp = document.getElementById('side-panel');
     if (!sp.classList.contains('hidden') && sp.dataset.current === panel && !destination) { closeSidePanel(); return; }
     sp.classList.remove('hidden');
+    worldPanelRevision++;
     sp.dataset.current = panel;
     desktopTab(panel);
     const title = document.getElementById('side-panel-title');
@@ -1563,10 +1602,15 @@ function togglePanel(panel, destination = null) {
         factions:      ['ФРАКЦИИ',        renderFactionsPanel],
     };
     const p = panels[panel];
-    if (p) { title.textContent = p[0]; p[1](content,destination); }
+    if (p) {
+        title.textContent = p[0];
+        if (panel === 'world') renderWorldPanel(content);
+        else p[1](content, destination);
+    }
 }
 
 function closeSidePanel() {
+    worldPanelRevision++;
     const panel = document.getElementById('side-panel');
     panel.classList.add('hidden');
     panel.dataset.current = '';
@@ -1856,10 +1900,25 @@ function updateCreditsUI(credits) {
     if (gameState) renderDesk(gameState);
 }
 
-async function renderWorldPanel(container) {
-    container.innerHTML = '<div class="empty-state">Загрузка...</div>';
+async function renderWorldPanel(container, refresh = false) {
+    const revision = ++worldPanelRevision;
+    const scroll = refresh ? container.scrollTop : 0;
+    const showAccounts = refresh && container.querySelector('.public-accounts')?.open;
+    if (!refresh) container.innerHTML = '<div class="empty-state">Загрузка...</div>';
     try {
-        const data = await (await fetch('/api/world')).json();
+        const options = {signal: AbortSignal.timeout(4000)};
+        let response = await fetch('/api/world', options);
+        if (revision !== worldPanelRevision) return;
+        if (response.status === 409 && refresh) {
+            // A completed turn may still be releasing its stream lock.
+            await sleep(120);
+            if (revision !== worldPanelRevision) return;
+            response = await fetch('/api/world', options);
+        }
+        if (revision !== worldPanelRevision) return;
+        if (!response.ok) throw new Error('World snapshot unavailable');
+        const data = await response.json();
+        if (revision !== worldPanelRevision) return;
         let html = '';
 
         // Economy
@@ -1867,6 +1926,17 @@ async function renderWorldPanel(container) {
         if (pm !== 1.0) {
             const cls = pm > 1.05 ? 'up' : pm < 0.95 ? 'down' : '';
             html += `<div class="world-econ ${cls}">📊 Индекс цен: ×${pm.toFixed(2)} | Нестабильность: ${data.instability || 0}%</div>`;
+        }
+
+        const scale = data.price_scale;
+        if (scale) {
+            if (scale.preset?.id === 'solar-living-2387') {
+                const count = scale.preset.pilots.length;
+                const unavailable = scale.preset.blocked.length ? ' · Снабжение водной службы требует поставок с Земли' : '';
+                html += '<div class="world-econ">Живая экономика 2387 · активных пилотов: ' + count + unavailable + '</div>';
+            }
+            html += '<div class="world-econ">Масштаб цен: индивидуальный паёк на трое суток ' +
+                scale.ration_pack_price + ' ₡ без местной наценки · базовая смена техника ' + scale.technician_shift + ' ₡</div>';
         }
 
         // News
@@ -1897,6 +1967,25 @@ async function renderWorldPanel(container) {
         ];
         if (!html && !data.market && !verified.some(([, rows]) => rows?.length)) html = '<div class="empty-state">Пока нет событий</div>';
         container.innerHTML = html;
+        if (data.public_accounts_available) addPublicAccounts(container, showAccounts);
+        if (data.lunar_service_reviews?.length || data.lunar_service_review_notice) {
+            const card = document.createElement('section');
+            card.className = 'world-market';
+            const title = document.createElement('strong');
+            title.textContent = 'Гражданская сверка плана замен';
+            const note = document.createElement('p');
+            note.textContent = data.lunar_service_review_notice || 'Можно подать одну заявку на расчёт. Подпись и фактическое распределение остаются за гражданской сменой.';
+            card.append(title, note);
+            for (const offer of data.lunar_service_reviews || []) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title + ' · циклов ожидания: ' + offer.waiting_cycles;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
+            }
+            container.prepend(card);
+        }
         if (data.market) {
             const market = data.market;
             const card = document.createElement('div');
@@ -1931,10 +2020,64 @@ async function renderWorldPanel(container) {
                 card.append(row);
             };
             line(trade.role_note);
+            if (trade.garden_docket) {
+                const docket = trade.garden_docket;
+                line('Закупки Белого Сада · ' + docket.reason);
+                if (docket.review) line(docket.review);
+                if (Number.isInteger(docket.deadline)) line('Предложения принимают до дня ' + docket.deadline + '.');
+            }
+            if (trade.water_recovery) {
+                const aid = trade.water_recovery;
+                line('Резерв водной службы · отправлено ' + aid.shipped + ' из ' + aid.limit
+                    + ' · принято ' + aid.arrived + '. Склад меняется только после приёмки.');
+            }
+            if (trade.production_status_line) line(trade.production_status_line);
+            if (trade.agroluna_local_refit) {
+                const refit = trade.agroluna_local_refit;
+                line('NF31 · местных восстановлений оплачено: ' + refit.paid_refits + ' · установлено узлов: '
+                    + refit.fitted + ' · израсходовано партий лома: ' + refit.scrap_lots + '.');
+                if (Number.isInteger(refit.due)) line('Лунный узел на испытании до дня ' + refit.due + '.');
+            }
+            if (trade.reserve_release) {
+                const ration = trade.reserve_release;
+                line('Пусковой запас Цереры · в резерве: ' + ration.reserve_lots
+                    + ' · выдано населению за кампанию: ' + ration.issued_lots + ' партий.');
+                if (Number.isInteger(ration.last_day)) {
+                    line('День ' + ration.last_day + ' · населению выдано партий пайков: '
+                        + ration.last_lots + '. Промышленного перезапуска не было.');
+                }
+            }
+            if (trade.material_recovery) {
+                const materials = trade.material_recovery;
+                line('Переплавка Белого Сада · списанных корпусов: ' + materials.discarded_cores
+                    + ' · принято узлов после испытаний: ' + materials.certified + '.');
+                if (Number.isInteger(materials.inspection_day)) {
+                    line('Партия на испытаниях до дня ' + materials.inspection_day + '. На складе её ещё нет.');
+                }
+            }
+            if (trade.mars_preventive_service) {
+                const service = trade.mars_preventive_service;
+                line('Белый Сад · урожаи на повторно калиброванном узле: ' + service.reused + '.');
+                if (service.hold_spares) line('Пилот: единственный запасной узел можно оставить на складе.');
+                if (Number.isInteger(service.next_cycle)) {
+                    line('Установленный узел допущен к циклу дня ' + service.next_cycle + '; урожай ещё не подтверждён.');
+                }
+            }
+            for (const offer of [...(data.freight_watch || []), ...(data.restart_petitions || []), ...(data.garden_proposals || [])]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
+            }
             if (Number.isInteger(trade.food_stock)) {
                 const ration = trade.ration_price === null ? 'нет в продаже' : trade.ration_price + ' ₡';
-                line('Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
+                line(Number.isInteger(trade.retail_packs)
+                    ? 'Паёк на трое суток: ' + ration + ' · доступно ' + trade.retail_packs + ' шт. · ' + trade.retail_district
+                    : 'Пайки: ' + trade.food_stock + ' партий, ' + ration + ' · ' + trade.retail_district);
                 line('Ремкомплекты: ' + trade.parts_stock + ' партий. Не хватило пайков за период: ' + trade.shortage + '.');
+                for (const fact of trade.food_window_lines || []) line(fact);
             }
             if (trade.minerals) {
                 const ore = trade.minerals;
@@ -1943,9 +2086,73 @@ async function renderWorldPanel(container) {
                 line('Партия ремкомплектов: ' + (trade.parts_price === null ? 'нет в продаже' : trade.parts_price + ' ₡'));
                 for (const site of ore.sources) line(site.name + ': ' + site.status);
             }
+            if (trade.treasury) {
+                const budget = trade.treasury;
+                line('Остаток сметы промышленного узла: ' + budget.balance + ' ₡ · резерв: ' + budget.reserve + ' ₡');
+                line('Роялти и сборы: ' + (budget.royalties + budget.fees) + ' ₡ · разведка: ' + budget.survey_spend + ' ₡ · содержание: ' + budget.public_costs + ' ₡');
+                if (budget.public_arrears) {
+                    line('Просрочка фонда по содержанию: ' + budget.public_arrears + ' ₡');
+                }
+                const statuses = {survey:'в разведке', proved:'запас подтверждён', operating:'введён', barren:'запас не подтвердился'};
+                if (budget.cofund) {
+                    const terms = budget.cofund;
+                    line('Разведка «' + terms.name + '»: казна выделяет ' + terms.public_share + ' ₡, не хватает ' + terms.gap + ' ₡.');
+                    line('Взнос безвозвратный. Не даёт права на участок и не гарантирует добычу.');
+                }
+                for (const project of budget.program) {
+                    line(project.name + ': ' + statuses[project.status] +
+                         (project.patron_share ? ' · частный взнос ' + project.patron_share + ' ₡' : ''));
+                }
+            }
+            if (data.ceres_investment) {
+                const company = data.ceres_investment;
+                line('Твоя проектная компания · «' + company.name + '» · ' + (company.holding ? 'концессия у компании' : 'права переданы'));
+                line('Личный вклад: ' + company.capital + ' ₡ · в кассе компании: ' + company.operating_cash + ' ₡. Это не личный кошелёк.');
+            }
+            for (const offer of data.ceres_offers || []) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'world-action';
+                button.textContent = offer.title;
+                button.onclick = () => sendAction(offer.action, offer.title);
+                card.append(button);
+            }
             if (Number.isInteger(trade.parts_quote)) line('Новый заказ партий с Цереры: от ' + trade.parts_quote + ' ₡ без фрахта.');
             for (const ship of trade.in_transit || []) {
                 line(ship.from + ' → ' + ship.to + ': ' + ship.goods + ' × ' + ship.qty + ' · ожидается в день ' + ship.eta);
+            }
+            container.prepend(card);
+        }
+        if (data.civic_shift) {
+            const shift = data.civic_shift;
+            const card = document.createElement('section');
+            card.className = 'world-market civic-shift';
+            const line = (tag, text) => {
+                const row = document.createElement(tag);
+                row.textContent = text;
+                card.append(row);
+            };
+            const button = (label, action) => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.className = 'world-action';
+                row.textContent = label;
+                row.onclick = () => sendAction(action, label);
+                card.append(row);
+            };
+            line('strong', 'Районные смены · Церера');
+            if (shift.submitted) line('p', 'Твоя работа внесена в ведомость. Ждём районной приёмки.');
+            if (shift.receipt) line('p', shift.receipt.paid
+                ? 'Последняя смена принята: выплачено ' + shift.receipt.paid + ' ₡.'
+                : 'На последнем расчёте смена не понадобилась. Выплаты не было.');
+            if (shift.offer.length) line('p', 'Длительность: ' + shift.minutes + ' мин. Оплата после приёмки: ' + shift.wage + ' ₡.');
+            if (!shift.submitted && !shift.offer.length && Number.isInteger(shift.minute_limit)) {
+                line('p', 'До ближайшего расчёта уже не успеть закончить смену.');
+            }
+            for (const site of shift.offer) {
+                if (site.action) button('Отработать смену · ' + site.site, site.action);
+                else if (site.move) button('К рабочему месту · ' + site.site, site.move);
+                else line('p', site.site + ': нужен допуск по профильному навыку и возрасту.');
             }
             container.prepend(card);
         }
@@ -1963,7 +2170,133 @@ async function renderWorldPanel(container) {
             if (data.market) container.querySelector('.world-market').after(local);
             else container.prepend(local);
         }
-    } catch { container.innerHTML = '<div class="empty-state">Ошибка</div>'; }
+        if (refresh) container.scrollTop = scroll;
+    } catch {
+        if (revision !== worldPanelRevision) return;
+        container.innerHTML = '<div class="empty-state">Сводка недоступна. Открой «Мир» заново.</div>';
+    }
+}
+
+function addPublicAccounts(container, initiallyOpen = false) {
+    const box = document.createElement('details');
+    box.className = 'world-market public-accounts';
+    const heading = document.createElement('summary');
+    heading.textContent = 'Публичные бюджеты и обязательства';
+    const body = document.createElement('div');
+    box.append(heading, body);
+    container.append(box);
+    let loading = false;
+    box.addEventListener('toggle', async () => {
+        if (!box.open || loading) return;
+        const add = (parent, tag, text) => {
+            const item = document.createElement(tag);
+            item.textContent = text;
+            parent.append(item);
+        };
+        const cash = value => Number(value).toLocaleString('ru-RU') + ' ₡';
+        loading = true;
+        body.textContent = 'Запрашиваю выписку…';
+        try {
+            const result = await fetch('/api/world/public-accounts');
+            if (!result.ok) throw Error();
+            const report = await result.json();
+            body.textContent = '';
+            if (!report.books.length) {
+                add(body, 'p', 'Для этого места нет опубликованной выписки.');
+                return;
+            }
+            add(body, 'p', (report.place || 'Поселение') + ' · отдельные программы, не весь бюджет или капитал региона.');
+            if (report.combined) {
+                const total = report.combined;
+                add(body, 'p', 'Итого по этим программам, без переводов между ними: поступило '
+                    + cash(total.received) + ' · выплачено ' + cash(total.paid) + ' · остаток ' + cash(total.cash) + '.');
+            }
+            for (const book of report.books) {
+                const card = document.createElement('section');
+                card.className = 'world-market';
+                add(card, 'strong', book.title);
+                add(card, 'p', 'На старте ' + cash(book.opening) + ' · поступило ' + cash(book.received)
+                    + ' · выплачено ' + cash(book.paid) + ' · остаток ' + cash(book.cash));
+                if (book.interprogram) {
+                    add(card, 'p', 'Переводы между программами: +' + cash(book.interprogram.received)
+                        + ' / −' + cash(book.interprogram.paid) + '. Не включены в оборот.');
+                }
+                if (!book.balanced) add(card, 'p', 'Остаток расходится с проводками.');
+                add(card, 'p', 'За ' + report.window_days + ' суток: +' + cash(book.recent.received)
+                    + ' / −' + cash(book.recent.paid) + '. Внутренние переводы (' + cash(book.internal_moves) + ') не входят в оборот.');
+                for (const row of book.accounts) {
+                    add(card, 'p', row.label + ': ' + cash(row.cash) + '. Основание: ' + row.basis);
+                }
+                for (const row of book.receipt_types) add(card, 'p', row.label + ': +' + cash(row.amount));
+                for (const row of book.payment_types) add(card, 'p', row.label + ': −' + cash(row.amount));
+                for (const row of book.separate_facts) add(card, 'p', row.label + ': ' + row.amount + ' ' + row.unit);
+                if (book.utility_reconciled === false) add(card, 'p', 'Доступные суммы водной службы скрыты до сверки услуг и грузов.');
+                const fiscal = book.fiscal_position;
+                if (fiscal) {
+                    add(card, 'strong', 'Что фонд может потратить');
+                    add(card, 'p', 'Просрочено к оплате: ' + cash(fiscal.service_payable)
+                        + ' · план на следующее содержание: ' + cash(fiscal.next_service_plan)
+                        + ' · защищённый резерв: ' + cash(fiscal.reserve_floor) + '.');
+                    add(card, 'p', 'Долги операторов не входят в кассу и не раскрываются.');
+                    if (fiscal.cash_reconciled) {
+                        add(card, 'p', 'После просрочки: ' + cash(fiscal.cash_after_payable)
+                            + ' · предел на разведку: ' + cash(fiscal.survey_capacity)
+                            + ' · защита следующей разведки: ' + cash(fiscal.next_survey_plan) + '.');
+                        if (fiscal.maintenance_shortfall) add(card, 'p', 'Не хватает на содержание: '
+                            + cash(fiscal.maintenance_shortfall) + '.');
+                        if (fiscal.civic) add(card, 'p', 'Районным сменам при текущем остатке: до '
+                            + cash(fiscal.civic.indicative_payment) + '. Не обещание выплаты.');
+                    } else {
+                        add(card, 'p', 'Доступные к расходованию суммы скрыты до сверки кассы.');
+                    }
+                    if (!fiscal.royalty_reconciled) add(card, 'p', 'Роялти не сверены с принятыми поставками.');
+                    add(card, 'p', 'Частные концессии, рудные запасы и стоимость инфраструктуры не включены в кассу фонда.');
+                }
+                body.append(card);
+            }
+            if (report.national_appropriations?.length) {
+                const sheet = document.createElement('section');
+                sheet.className = 'world-market';
+                add(sheet, 'strong', 'Пять земных подписантов');
+                add(sheet, 'p', 'Только утверждённые сметы для L-01. Переводы не складываются с остатком колонии.');
+                for (const actor of report.national_appropriations) {
+                    add(sheet, 'strong', actor.actor);
+                    for (const row of actor.programmes) {
+                        add(sheet, 'p', row.verified
+                            ? row.label + ': перечислено ' + cash(row.paid) + ' · остаток ' + cash(row.remaining)
+                                + ' · просрочка ' + cash(row.overdue)
+                                + (row.last_assessment_day === null ? '.'
+                                    : ' · ещё не начислено ' + cash(row.unassessed)
+                                      + ' · последний взнос по графику: день ' + row.last_assessment_day + '.')
+                            : row.label + ': проводки не сверены, расходные суммы скрыты.');
+                    }
+                }
+                body.append(sheet);
+            }
+            if (report.concessions?.length) {
+                const register = document.createElement('section');
+                register.className = 'world-market';
+                add(register, 'strong', 'Реестр промышленных концессий');
+                add(register, 'p', 'Цена переоформления не является оценкой запасов или капиталом Цереры.');
+                for (const row of report.concessions) {
+                    add(register, 'p', row.name + ' · ' + row.status + ' · запас на участке: ' + row.remaining_lots + ' партий.');
+                    if (row.evidence === 'unreconciled') add(register, 'p', 'Право не сходится с журналом. Цена не опубликована.');
+                    if (row.evidence === 'historical_unknown') add(register, 'p', 'Историческая стоимость не подтверждена.');
+                    if (row.initial_basis) add(register, 'p', row.initial_basis === 'permit'
+                        ? 'Первоначальный допуск оплачен.' : 'Ввод разведанного участка оплачен.');
+                    const deal = row.last_transfer;
+                    if (deal) add(register, 'p', 'Переоформление, день ' + deal.day + ': ' + cash(deal.price)
+                        + ' · просрочка закрыта.');
+                }
+                body.append(register);
+            }
+        } catch {
+            body.textContent = 'Выписка недоступна. Сверни и открой снова.';
+        } finally {
+            loading = false;
+        }
+    });
+    if (initiallyOpen) box.open = true;
 }
 
 function showWorldEvent(data) {

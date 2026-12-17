@@ -1,6 +1,6 @@
 """Operational lunar reserve fed by the existing critical shipment and workshops."""
 
-from . import critical_shipment, market_network, polar_procurement, solar_exchange, supply
+from . import charter_budget, economic_scale, critical_shipment, market_network, polar_procurement, solar_exchange, supply, lunar_service_review, lunar_recovery
 
 KEY = "lunar_filters"
 SOURCE = "Резерв фильтров · Южнополярная колония"
@@ -13,7 +13,7 @@ def install(e, day):
     if KEY in s.citylife or (s.corridor or {}).get("mvp"):
         return
     catalog = supply.data(e.kb, "citylife_2387")
-    cfg = catalog.get(KEY)
+    cfg = economic_scale.shape(s, "lunar", catalog.get(KEY))
     content = e.kb.get_file(critical_shipment.CONTENT_FILE)
     districts = s.citylife.get("districts", {})
     if not cfg or not content or not all(u["zone"] in districts for u in cfg["users"]) or cfg["hub"] not in districts:
@@ -62,6 +62,7 @@ def inbound(s, w, content, cutoff):
     if arrived > cutoff:
         return 0
     w["registered"] = True
+    w["story_receipt"] = {"day": cutoff // critical_shipment.MINUTES_PER_DAY, "units": route["delivered"]}
     return route["delivered"]
 
 
@@ -77,6 +78,9 @@ def settle(s, day, block, content=None, extra_shift=False):
     stock = old + delivered
     requested = min(max(0, w["reserve_target"] - stock),
                    hull_capacity(b) + min(2, b["jobs"]) + int(extra_shift))
+    sorted_lot = lunar_recovery.fund(s, s.solar_exchange, day,
+                                   day * critical_shipment.MINUTES_PER_DAY + 480,
+                                   min(requested, max(0, len(w["users"]) - stock)))
     feasible = solar_exchange.repair_capacity(s, requested)
     repaired = polar_procurement.repair(s, feasible, day * critical_shipment.MINUTES_PER_DAY + 480, block)
     solar_exchange.repairs(s, repaired)
@@ -88,6 +92,7 @@ def settle(s, day, block, content=None, extra_shift=False):
     issued = min(stock, len(users))
     unserved = []
     queue = users[shift:] + users[:shift]
+    queue, decision = lunar_service_review.settle(w, queue, issued, block, day * critical_shipment.MINUTES_PER_DAY + 480)
     commerce = market_network.active(s, day)
     if commerce and s.citylife.get(polar_procurement.KEY):
         co_pay = commerce["policy"]["lunar"]["maintenance_co_pay_per_issued"]
@@ -113,9 +118,17 @@ def settle(s, day, block, content=None, extra_shift=False):
         "unserved": unserved, "affected": [w["district_names"][d] for d in unserved], "cost": len(unserved) * w["emergency_cost"],
         "extra_shift": bool(extra_shift),
     }
+    if decision:
+        row["civil_review"] = decision
+    if sorted_lot:
+        row["lunar_recovery"] = sorted_lot
     funding = s.citylife.get(polar_procurement.KEY, {}).get("repair_orders", {}).get(f"{polar_procurement.KEY}:repair:{block}", {})
     if funding.get("missed_assessments"):
         row["missed_assessments"] = funding["missed_assessments"]
+    if funding.get("charter_arrears_paid"):
+        row["charter_arrears_paid"] = funding["charter_arrears_paid"]
+    if funding.get("base_appropriation_closed"):
+        row["base_appropriation_closed"] = True
     if funding.get("reallocated"):
         row["charter_reallocation"] = True
     if requested > feasible:
@@ -148,9 +161,19 @@ def report(row):
     if row.get("maintenance_paid") or row.get("maintenance_arrears"):
         text.append(f"Плановое обслуживание: в резерв поступило {row['maintenance_paid']} ₡; долг {row['maintenance_arrears']} ₡.")
     if row.get("missed_assessments"):
-        text.append("Очередной взнос по хартии не поступил.")
+        text.append(f"Взносов по хартии не поступило вовремя: {row['missed_assessments']}.")
+    if row.get("charter_arrears_paid"):
+        text.append(f"Подписанты погасили просроченные целевые взносы: {row['charter_arrears_paid']} ₡. "
+                    "Деньги зачислены на обслуживание, не на фрахт.")
+    if row.get("civil_review"):
+        text.append(lunar_service_review.statement(row["civil_review"]))
+    if row.get("base_appropriation_closed"):
+        text.append("Срок базовых взносов закончился. Старые обязательства не отменены; остаток на обслуживание сохраняется.")
     if row.get("charter_reallocation"):
         text.append("По мандату часть свободной сметы фрахта перенесли на обслуживание.")
+    if salvage := row.get("lunar_recovery"):
+        text.append(f"Мастерская оплатила сертификацию: {salvage['paid']} ₡ за одну партию лома. "
+                    f"Сертифицировано ремонтных операций: {salvage['certified_operations']}; это не готовые модули.")
     if row.get("missing_repair_inputs"):
         text.append(f"Не хватило деталей для восстановления: {row['missing_repair_inputs']} мод.")
     if row.get("unfunded_repairs"):
@@ -164,6 +187,18 @@ def feed(s):
     return [report(row) for row in s.citylife[KEY]["reports"]] if visible(s) else []
 
 
+def civil_review_notice(s):
+    if not visible(s):
+        return None
+    w = s.citylife[KEY]
+    request = w.get(lunar_service_review.KEY)
+    if not request:
+        return None
+    district = w["district_names"][request["zone"]]
+    return (f"Заявка района «{district}» принята к ближайшей гражданской сверке; "
+            "распределение ещё не изменилось.")
+
+
 def view(s):
     if not visible(s):
         return None
@@ -171,7 +206,17 @@ def view(s):
     text = f"Сменных модулей в резерве: {w['stock']}. Плановые замены сверяют каждые пять суток."
     if (s.critical_shipment or {}).get("stage") == "arrived" and not w["registered"]:
         text += " Земной рейс принят, но груз ещё не зачислен в резерв."
-    return {"stock": w["stock"], "reports": feed(s), "text": text}
+    if notice := civil_review_notice(s):
+        text += " " + notice
+    sponsors = charter_budget.public_sponsors(s)
+    if sponsors:
+        text += (f"Дополнительная программа подписантов: получено {sponsors['paid']} из "
+                 f"{sponsors['assessed']} ₡, просрочка {sponsors['arrears']} ₡.")
+    base_close = s.citylife.get(charter_budget.KEY, {}).get("base_closed_on")
+    if base_close is not None:
+        text += f" Срок базовых взносов окончен (день {base_close}); новый взнос не начисляется."
+    return {"stock": w["stock"], "reports": feed(s), "text": text,
+            **({"additional_charter_funding": sponsors} if sponsors else {})}
 
 
 def prompt(s):
@@ -180,7 +225,19 @@ def prompt(s):
         return []
     rows = [SOURCE + " · подтверждено. " + v["text"]]
     if v["reports"]:
-        rows.append(v["reports"][-1]["text"])
+        latest = v["reports"][-1]
+        rows.append(latest["text"])
+        if not latest["received"]:
+            last_arrival = next((r for r in reversed(v["reports"][:-1]) if r["received"]), None)
+            if last_arrival is not None:
+                age = latest["day"] - last_arrival["day"]
+                rows.append(
+                    f"История, не новая поставка: за {age} сут. до текущей сводки. "
+                    f"Из земного рейса зачислено в резерв: {last_arrival['received']}."
+                )
+    if v.get("additional_charter_funding"):
+        rows.append("Просрочка сама не отключает жизнеобеспечение. Не трактуй обещание денег как оплату; "
+                    "погашение взноса не означает, что детали уже поступили или ремонт выполнен.")
     rows.append("Фильтры здесь — модули жизнеобеспечения, не рационы. "
                 "Не придумывай прибытия и не называй задержку замен аварией всей колонии.")
     return rows
