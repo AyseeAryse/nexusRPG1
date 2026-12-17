@@ -226,3 +226,79 @@ def test_owner_statement_separates_paid_capital_trade_and_inventory(game, monkey
     assert company_sheet(client) == {"name": report["name"], "holding": True, "verified": False}
     local(e, "farm")
     assert client.get(url).status_code == 404
+
+
+def prepare_distribution(game, monkeypatch):
+    from src.systems import ceres_company_accounts as company
+
+    api, client, e, s, m, v, t, site, rec = prepare(game, monkeypatch)
+    wallet = s.character["credits"]
+    assert "error" not in client.post("/api/action", json={"action": offers(client)[0]["action"]}).get_json()
+    before = company_sheet(client)
+    assert before["distribution"]["offer"] is None and before["paid"]["dividends"] == 0
+    assert s.character["credits"] == wallet - before["received"]["capital"]
+    after = before
+    for _ in range(15):
+        step(e,30)
+        after = company_sheet(client)
+        if after["distribution"]["offer"]:
+            break
+    assert after["verified"] and after["distribution"]["offer"], after
+    assert e._campaign_minute() >= t[budget.ACQUISITION]["minute"] + company.PERIOD
+    assert after["received"]["accepted_ore"] and after["paid"]["royalty"]
+    assert after["paid"]["dividends"] == 0 and s.character["credits"] == wallet - before["received"]["capital"]
+    return api,client,e,s,m,v,t,site,rec
+
+
+def test_actual_dividend_protects_operating_cash_and_cannot_pay_twice(game, monkeypatch):
+    from src.systems import ceres_company_accounts as company
+
+    api, client, e, s, m, v, t, site, rec = prepare_distribution(game, monkeypatch)
+    before = company_sheet(client)
+    offer = before["distribution"]["offer"]
+    a, amount = offer["action"], offer["amount"]
+    wallet = s.character["credits"]
+    assert 0 < amount <= before["known_operating_cash_flow"] // 2
+    assert before["cash"] - amount >= before["distribution"]["floor"]
+    assert not any(k.startswith(company.PREFIX) for k in s.economic_ledger["entries"])
+
+    assert client.post("/api/save", json={"slot_name":"dividend-offer"}).get_json()["success"]
+    j = s.economic_ledger
+    rec["fee_arrears"] = t["cfg"]["site_fee"]
+    assert company_sheet(client)["distribution"]["offer"] is None
+    assert "error" in client.post("/api/action", json={"action":a}).get_json()
+    rec["fee_arrears"] = 0
+    street = s.current_location.copy()
+    s.current_location["district"] = "Жилой сектор"
+    assert "error" in client.post("/api/action", json={"action":a}).get_json()
+    s.current_location.update(street)
+    step(e,1)
+    assert "error" in client.post("/api/action", json={"action":a}).get_json()
+    assert s.character["credits"] == wallet
+    assert not any(k.startswith(company.PREFIX) for k in j["entries"])
+
+    assert client.post("/api/load", json={"slot_name":"dividend-offer"}).get_json()["success"]
+    assert company_sheet(client)["distribution"]["offer"] == offer
+    res = client.post("/api/action/stream", json={"action":a}).get_json()
+    assert f"выплатила {amount} ₡" in res["narrative"]
+    s = e.state
+    j = s.economic_ledger
+    paid = company_sheet(client)
+    assert paid["verified"] and paid["cash"] == before["cash"] - amount
+    assert paid["paid"]["dividends"] == amount and paid["distribution"]["offer"] is None
+    assert paid["received"] == before["received"]
+    assert s.character["credits"] == wallet + amount
+    key, row = next((k,r) for k,r in j["entries"].items() if k.startswith(company.PREFIX))
+    assert row["payer"] == budget.VENTURE and row["payee"] == budget.WALLET and row["payee_external"]
+    assert row["payee_before"] == wallet and row["payee_after"] == wallet + amount
+    assert economy_audit.inspect(s)["balanced"]
+
+    assert client.post("/api/save", json={"slot_name":"dividend-booked"}).get_json()["success"]
+    assert client.post("/api/load", json={"slot_name":"dividend-booked"}).get_json()["success"]
+    s = e.state
+    assert company_sheet(client) == paid
+    assert "error" in client.post("/api/action", json={"action":a}).get_json()
+    assert s.character["credits"] == wallet + amount
+    s.economic_ledger["entries"][key] = dict(s.economic_ledger["entries"][key],reference="unrelated")
+    assert not company_sheet(client)["verified"]
+    assert not economy_audit.inspect(s)["checks"]["ceres_company_statement"]

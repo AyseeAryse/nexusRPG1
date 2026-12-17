@@ -1,5 +1,5 @@
 """Replay and reconcile the managed part of a campaign without modifying it."""
-from . import charter_budget as charter, economic_scale as econ, economic_ledger as ledger, local_payroll, lunar_filters, lunar_recovery, market_network, opening_flight, polar_procurement, ration_finance, regional_work, solar_exchange
+from . import ceres_company_accounts, charter_budget as charter, economic_scale as econ, economic_ledger as ledger, local_payroll, lunar_filters, lunar_recovery, market_network, opening_flight, polar_procurement, ration_finance, regional_work, solar_exchange
 
 
 def inspect(state):
@@ -62,5 +62,7 @@ def inspect(state):
     accuracy.update(opening_flight.audit(state))
     accuracy.update(regional_work.check(state))
     accuracy.update(solar_exchange.check(state))
+    if venture := ceres_company_accounts.statement(state, audit=True):
+        accuracy["ceres_company_statement"] = venture["verified"]
     return {"covered": bool(accuracy), "balanced": bool(accuracy) and all(accuracy.values()),
             "checks": accuracy, "entries": len(j.get("entries", {})), "accounts": balances}

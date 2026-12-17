@@ -1,4 +1,4 @@
-"""Isolated, local review server with eleven reproducible campaign checkpoints."""
+"""Isolated, local review server with reproducible campaign checkpoints."""
 import argparse
 import importlib
 import os
@@ -7,6 +7,7 @@ from tempfile import mkdtemp
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINTS = {
+    "qa-ceres-dividend": "Магнат: выплата только за принятую руду после защиты оборотки",
     "qa-ceres-distress": "Магнат: выкуп действующего имущественного права",
     "qa-lunar-civil-review": "Военный специалист: гражданская заявка на распределение",
     "qa-lunar-recovery": "Луна: оплаченная переработка физического лома",
@@ -74,7 +75,7 @@ def build_review(scratch):
     from tests.test_academic import choose
     from tests.test_agroluna_local import prepare as prepare_refit
     from tests.test_freight_watch import get_order
-    from tests.test_magnate_concession import prepare
+    from tests.test_magnate_concession import prepare, prepare_distribution
     from tests.test_lunar_service_review import prepare as prepare_review
     from tests.test_lunar_recovery import scenario as prepare_recovery
     from tests.test_ceres_local_food import setup_liners as prepare_food
@@ -122,6 +123,8 @@ def build_review(scratch):
     with api.app.test_client() as client:
         _, _, engine, *_ = prepare((api, client, None, paths), Environment(), "ORIGIN_EARTH_TECH_MOGUL")
         assert engine.save_game("qa-ceres-distress")["success"]
+        _, _, engine, *_ = prepare_distribution((api, client, None, paths), Environment())
+        assert engine.save_game("qa-ceres-dividend")["success"]
         engine, _ = prepare_review((api, client, None, paths), Environment())
         assert engine.save_game("qa-lunar-civil-review")["success"]
         engine, _, day = prepare_recovery((api, client, None, paths), Environment())
