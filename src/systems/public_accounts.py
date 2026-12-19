@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, lunar_filters, lunar_fiscal, market_network, mars_water_recovery as water, mineral_market, polar_procurement, regional_work, solar_exchange
+from . import ceres_fiscal, ceres_royalty_works, ceres_title, ceres_treasury, charter_budget, l01_freight_accounts, lunar_filters, lunar_fiscal, market_network, mars_water_recovery as water, mineral_market, polar_procurement, regional_work, solar_exchange
 
 DAY = 1440
 WINDOW = 30
@@ -144,7 +144,11 @@ def view(s, now):
     royalty_rate = treasury["cfg"]["royalty_pct"] if treasury is not None else 0
     verified_royalty = 0
     royalty_mismatch = False
+    lunar = any(k == "polar_charter" for k, *_ in scopes)
+    freight = {}
     for key, row in j["entries"].items():
+        if lunar and key.startswith(l01_freight_accounts.PREFIX):
+            freight[key] = row
         if titles is not None:
             titles.include(key, row)
             if key.endswith(":royalty") and row["payee"] == ceres_treasury.FUND and not row.get("payee_external"):
@@ -252,8 +256,13 @@ def view(s, now):
         report["combined"]["balanced"] = all(b["balanced"] for b in books) and (
             report["combined"]["opening"] + report["combined"]["received"] - report["combined"]["paid"]
             == report["combined"]["cash"])
-    if any(b["id"] == "polar_charter" for b in books) and (mandates := lunar_fiscal.statement(s)):
-        report["national_appropriations"] = mandates
+    if lunar:
+        source = next((b for b in books if b["id"] == "polar_supply"), None)
+        bases = [b for b in books if b["id"] in {"polar_charter", "polar_supply"}]
+        report["freight_contracts"] = (l01_freight_accounts.report(s, freight, source["paid"] if source else 0)
+                                       if all(b["balanced"] for b in bases) else {"verified": False})
+        if mandates := lunar_fiscal.statement(s):
+            report["national_appropriations"] = mandates
     if titles is not None:
         report["concessions"] = titles.rows()
     return report
@@ -300,6 +309,16 @@ def route(e, action):
                 label = f"{row['actor']} · {p['label']}"
                 lines.append(f"{label}: перечислено {p['paid']} ₡, просрочка {p['overdue']} ₡."
                              if p["verified"] else f"{label}: проводки не сверены.")
+    if freight := report.get("freight_contracts"):
+        if freight["verified"]:
+            lines.append(f"Приёмка рейсов L-01: оплачено {freight['gross']} ₡ по двум контурам. "
+                         "Бронь и возвращённый резерв не входят в оплату.")
+            if extra := freight["additional"]:
+                lines.append(f"По дополнительным партиям в оплате {extra['gross']} ₡; "
+                             f"погашено ссуды {extra['principal']} ₡, комиссия {extra['interest']} ₡. "
+                             f"После кредита по накладным осталось {extra['cash_after_credit']} ₡ до учёта работ и модулей.")
+        else:
+            lines.append("Расчёты по рейсам L-01 не сверены; разбивка не опубликована.")
     for r in report.get("concessions", []):
         deal = r["last_transfer"]
         if deal:
